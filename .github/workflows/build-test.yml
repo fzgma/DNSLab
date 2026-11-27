@@ -39,7 +39,7 @@ jobs:
           "VCPKG_ROOT=$vcpkgDirectory" >> $env:GITHUB_ENV
       - name: 使用默认 Visual Studio 工具链配置静态 Release
         run: |
-          $dnslabPython = (Get-Command python -CommandType Application).Source
+          $dnslabPython = (Get-Command python -CommandType Application | Select-Object -First 1).Source
           & $dnslabPython -m pip install --disable-pip-version-check jsonschema==4.23.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 使用运行器当前默认的 Visual Studio，不固定生成器或工具集版本。

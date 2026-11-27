@@ -60,7 +60,7 @@ $dnslabBaseline = (Get-Content vcpkg.json -Raw -Encoding UTF8 | ConvertFrom-Json
 git -C build-deps/vcpkg checkout $dnslabBaseline
 $env:VCPKG_ROOT = Join-Path $PWD 'build-deps/vcpkg'
 & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
-$dnslabPython = (Get-Command python -CommandType Application).Source
+$dnslabPython = (Get-Command python -CommandType Application | Select-Object -First 1).Source
 & $dnslabPython -m pip install jsonschema==4.23.0
 cmake --preset msvc-debug "-DPython3_EXECUTABLE=$dnslabPython"
 cmake --build --preset msvc-debug --parallel
