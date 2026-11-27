@@ -399,7 +399,7 @@ def compare_invalid_arguments_send_nothing():
         for options in (
             ("--unknown",), ("--doh", "https://localhost/dns-query"),
             ("--dot", "localhost"), ("--ca-file", "unused.pem"),
-            ("--output", "unused.json"), ("--force",),
+            ("--output", ""), ("--force",),
             ("--type", "MX"), ("--transport", "UDP"), ("--timeout-ms", "99"),
             ("--type", "A", "-t", "A"), ("-T", "udp", "--transport", "udp"),
             ("--timeout-ms", "100", "--timeout-ms", "100"), ("--server",),

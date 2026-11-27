@@ -4,7 +4,7 @@
 
 ## 支持范围
 
-DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较普通 DNS 服务器。当前支持 A/AAAA、UDP/TCP、DoH/DoT 和 `compare`。`v0.1.0` 标签提供单服务器查询，比较功能使用当前源码构建。
+DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较普通 DNS 服务器。当前支持 A/AAAA、UDP/TCP、DoH/DoT、`compare` 和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较功能使用当前源码构建。
 
 ## 命令与选项
 
@@ -14,7 +14,7 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 .\dnslab query example.com -s 1.1.1.1
 .\dnslab query example.com --doh https://cloudflare-dns.com/dns-query
 .\dnslab query example.com --dot dns.google -t AAAA
-.\dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8
+.\dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8 -o report.json
 ```
 
 | 选项 | 用途及默认值 |
@@ -26,6 +26,8 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 | `--transport` / `-T` | `auto`、`udp`、`tcp`，默认 `auto`，仅普通 DNS 可用 |
 | `--timeout-ms` | 每台服务器 100–30000 ms，默认 1500 ms |
 | `--ca-file` | DoH/DoT 的 PEM CA 文件 |
+| `--output` / `-o` | 保存完整 JSON 报告，父目录需已存在 |
+| `--force` / `-f` | 配合 `--output` 允许覆盖已有文件 |
 | `--help` / `-h` | 顶层或子命令帮助 |
 | `--version` / `-V` | 顶层版本 |
 
@@ -65,19 +67,28 @@ NOERROR 缺少原名称、类型和 class 的直接答案时显示缺少直接�
 | `0` | 收到有效响应，或显示帮助、版本 |
 | `1` | 查询超时、网络或证书失败、响应无效 |
 | `2` | 参数或输入错误，含 CA 文件加载失败 |
-| `3` | 内部错误、后端能力不足或输出异常 |
+| `3` | 内部错误、后端能力不足、输出或报告保存失败 |
 
 NXDOMAIN、SERVFAIL、REFUSED 等有效 DNS 响应返回 `0`。比较全部取得有效响应时返回 `0`，任一查询失败返回 `1`，内部错误优先返回 `3`，已有结果和尝试始终保留。
 
-## JSON 报告规划
+## JSON 报告
 
-尚未实现，属于首版剩余功能。
+`query` 和 `compare` 都可使用 `-o report.json`，同时保留终端输出。默认拒绝覆盖任何已有目标，`--force` 显式允许替换。单独 `--force` 是参数错误，返回 `2`。保存失败返回 `3`，优先于查询失败。
 
-- `--output` / `-o` 写完整 JSON 并保留终端输出，默认拒绝覆盖，`--force` / `-f` 显式允许覆盖。单独 `--force` 返回 `2`，保存失败返回 `3`，优先于查询失败。
-- 顶层保存 `schema_version`、`tool_version`、RFC 3339 `started_at`、`duration_ms`、`query`、`options`、`results`。
-- 结果包含 `server`、`transport_used`、`elapsed_ms`、`transport_status`、`rcode`、`flags`、`answers`、`error`，保留所有失败项、记录区和回退过程。
-- 无有效响应时 `rcode`、有效响应耗时 `elapsed_ms` 为 `null`，无错误时 `error` 为 `null`。状态区分成功、超时、拒绝连接、收发失败及无效响应，标志至少含 TC、AA、RA、AD、CD。
-- 交付 JSON Schema，验证覆盖保护、写入失败和兼容性，破坏性变更提高结构版本。开发与验收事项见 [待办](build.md#待办)。
+报告先完整写入同目录临时文件，再原子发布。并发创建时只有一个写入者成功，失败时清理本次临时文件，发布前的错误保留原报告。
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version`、`tool_version`、`command` | 结构版本、程序版本、query 或 compare |
+| `started_at`、`duration_ms` | UTC RFC 3339 开始时间、查询或比较耗时，不计终端展示和文件保存 |
+| `query`、`options` | 名称、数字类型和 class，超时、请求传输、CA 文件 |
+| `results` | 按输入顺序保留全部成功及失败项 |
+
+每项保存目标、实际传输、状态、耗时、ID、RCODE、原始 flags 与解释位、问题及三个记录区、错误和全部 `attempts`。失败时 `elapsed_ms`、ID、RCODE、flags 为 `null`，`duration_ms` 仍记录已花费时间。回退失败的 UDP 截断响应保留在首次尝试中。
+
+名称使用 DNS 字节转义文本，类型与 class 保留数字，记录保存 TTL、`rdata_kind` 和 `value`。未知 RDATA 的值包含 `length` 和十六进制 `hex`。错误使用稳定字符串代码，保留系统码、后端码、HTTP 状态、阶段和偏移。
+
+结构版本为 `1`，契约见 [JSON Schema](../schemas/report-v1.schema.json)，构建产物附带同名 Schema。破坏性调整提高结构版本。
 
 ## 功能边界
 

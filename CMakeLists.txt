@@ -62,6 +62,7 @@ macro(dnslab_require_package package)
 endmacro()
 
 dnslab_require_package(CLI11)
+dnslab_require_package(nlohmann_json 3.11)
 # 优先使用库提供的配置包，也支持发行版通过 CMake FindCURL 模块导出的目标。
 find_package(CURL CONFIG QUIET)
 if(NOT CURL_FOUND)
@@ -88,10 +89,12 @@ add_library(dnslab_core STATIC
     src/app/query.cpp
     src/app/compare.cpp
     src/app/udp_query.cpp
-    src/app/encrypted_query.cpp)
+    src/app/encrypted_query.cpp
+    src/report/report.cpp
+    src/report/file_writer.cpp)
 target_include_directories(dnslab_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(dnslab_core PUBLIC cxx_std_23)
-target_link_libraries(dnslab_core PUBLIC ${dnslab_print_libraries})
+target_link_libraries(dnslab_core PUBLIC ${dnslab_print_libraries} nlohmann_json::nlohmann_json)
 target_link_libraries(dnslab_core PRIVATE CURL::libcurl)
 if(WIN32)
     target_link_libraries(dnslab_core PUBLIC ws2_32)
@@ -101,6 +104,10 @@ configure_file(cmake/version.hpp.in generated/dnslab/version.hpp @ONLY)
 add_executable(dnslab src/main.cpp src/cli/output.cpp)
 target_include_directories(dnslab PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(dnslab PRIVATE dnslab_core CLI11::CLI11)
+
+# 随可执行文件交付与本次构建一致的报告结构说明，兼容单配置和多配置生成器。
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:dnslab>/report-v1.schema.json"
+    INPUT "${CMAKE_CURRENT_SOURCE_DIR}/schemas/report-v1.schema.json")
 
 # 为指定目标启用当前编译器对应的严格警告。
 function(dnslab_enable_warnings target)
@@ -129,6 +136,7 @@ if(BUILD_TESTING)
         tests/unit/encrypted_endpoint_tests.cpp
         tests/unit/deadline_tests.cpp
         tests/unit/compare_tests.cpp
+        tests/unit/report_tests.cpp
         tests/unit/response_validator_tests.cpp)
     target_link_libraries(dnslab_tests PRIVATE dnslab_core Catch2::Catch2 CLI11::CLI11)
     dnslab_enable_warnings(dnslab_tests)

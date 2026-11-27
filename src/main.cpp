@@ -8,6 +8,8 @@
 #include "net/deadline.hpp"
 #include "net/encrypted_transport.hpp"
 #include "net/endpoint.hpp"
+#include "report/file_writer.hpp"
+#include "report/report.hpp"
 
 #include <CLI/CLI.hpp>
 
@@ -121,10 +123,43 @@ int compare_argument_error(const dnslab::app::CompareError& error) {
     return argument_error(message);
 }
 
+/// 将文件保存阶段转换为中文诊断。
+std::string_view report_operation_name(dnslab::report::WriteOperation operation) {
+    using dnslab::report::WriteOperation;
+    switch (operation) {
+    case WriteOperation::Path: return "检查文件路径";
+    case WriteOperation::Create: return "创建临时文件";
+    case WriteOperation::Write: return "写入报告";
+    case WriteOperation::Close: return "关闭报告文件";
+    case WriteOperation::Publish: return "发布报告，目标可能已存在或无法替换";
+    }
+    return "保存文件";
+}
+
+/// 保存完整报告，生成或写入失败时返回内部错误并保留终端查询结果。
+int save_report(const dnslab::report::Context& context, std::string_view path, bool overwrite,
+                std::chrono::microseconds elapsed, nlohmann::json results, int exit_code) {
+    try {
+        const auto content = dnslab::report::make_document(context, elapsed, std::move(results)).dump(2) + "\n";
+        const auto saved = dnslab::report::write_file(path, content, overwrite);
+        if (!saved) {
+            std::println(stderr, "报告保存失败: {}（系统错误码 {}）。",
+                report_operation_name(saved.error().operation), saved.error().system_error.value());
+            return 3;
+        }
+        std::println("报告已保存: {}", path);
+        return exit_code;
+    } catch (const std::exception&) {
+        std::println(stderr, "报告生成或保存失败。");
+        return 3;
+    }
+}
+
 /// 校验全部服务器后执行比较，展示每项结果并按内部错误优先的规则返回退出码。
 int run_comparison(const dnslab::dns::DnsQuestion& question,
                    std::span<const std::string> server_inputs,
-                   dnslab::app::TransportMode mode, std::chrono::milliseconds budget) {
+                   dnslab::app::TransportMode mode, std::chrono::milliseconds budget,
+                   dnslab::report::Context context, std::string_view output_path, bool overwrite) {
     using namespace dnslab;
     if (server_inputs.size() < 2) {
         return argument_error("compare 至少需要两个不同的 --server 端点。");
@@ -145,6 +180,7 @@ int run_comparison(const dnslab::dns::DnsQuestion& question,
         return argument_error(std::format("第 {} 个 IP 服务器地址无效，字节偏移为 {}。",
             error.input_index + 1, error.error.offset));
     }
+    context.started_at = std::chrono::system_clock::now();
     const auto result = app::compare_servers(question, *servers, mode, budget);
     if (!result) {
         return compare_argument_error(result.error());
@@ -154,10 +190,15 @@ int run_comparison(const dnslab::dns::DnsQuestion& question,
     for (const auto& entry : result->entries) {
         if (!entry.outcome) {
             if (query_exit_code(entry.outcome.error()) == 3) {
-                return 3;
+                exit_code = 3;
+                break;
             }
             exit_code = 1;
         }
+    }
+    if (!output_path.empty()) {
+        return save_report(context, output_path, overwrite, result->elapsed,
+                           report::make_results(*result), exit_code);
     }
     return exit_code;
 }
@@ -196,6 +237,8 @@ int run(int argc, char* argv[]) {
     std::string transport_text{"auto"};
     std::string timeout_text{"1500"};
     std::string ca_file;
+    std::string output_path;
+    bool overwrite = false;
 
     single_value(query->add_option("名称", name, "DNS 域名；根名称使用 '.'"))
         ->type_name("域名")->required();
@@ -215,6 +258,10 @@ int run(int argc, char* argv[]) {
     auto* ca_option = single_value(query->add_option(
         "--ca-file", ca_file, "DoH 或 DoT 使用的 PEM CA 文件，默认使用系统信任"))
         ->type_name("PEM文件");
+    auto* query_output = single_value(query->add_option(
+        "-o,--output", output_path, "保存完整 JSON 报告，默认拒绝覆盖已有文件"))->type_name("路径");
+    auto* query_force = query->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
+        ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
 
     auto* compare = command.add_subcommand("compare", "依次查询多个普通 DNS 服务器并展示响应差异");
     compare->group("命令");
@@ -233,6 +280,10 @@ int run(int argc, char* argv[]) {
         ->type_name("auto|udp|tcp")->default_str("auto");
     single_value(compare->add_option("--timeout-ms", timeout_text, "每台服务器独立的查询总预算，单位为毫秒"))
         ->type_name("100..30000")->default_str("1500");
+    auto* compare_output = single_value(compare->add_option(
+        "-o,--output", output_path, "保存全部服务器的 JSON 报告，默认拒绝覆盖已有文件"))->type_name("路径");
+    auto* compare_force = compare->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
+        ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
 
     try {
         // Windows 从宽字符命令行重建 UTF-8 参数，避免中文 CA 路径经过本机代码页后失真。
@@ -255,6 +306,15 @@ int run(int argc, char* argv[]) {
     if (!query->parsed() && !compare->parsed()) {
         std::print("{}", command.help());
         return 0;
+    }
+    if ((query_output->count() != 0 || compare_output->count() != 0) && output_path.empty()) {
+        return argument_error("--output 必须指定非空文件路径。");
+    }
+    if ((query_force->count() != 0 || compare_force->count() != 0) && output_path.empty()) {
+        return argument_error("--force 必须与 --output 配合使用。");
+    }
+    if (output_path.find('\0') != std::string::npos) {
+        return argument_error("--output 路径不能包含 NUL。");
     }
 
     const bool encrypted = query->parsed() && server_option->count() == 0;
@@ -299,9 +359,12 @@ int run(int argc, char* argv[]) {
     }
     const dns::DnsQuestion question{
         std::move(*parsed_name), static_cast<std::uint16_t>(type_text == "A" ? 1 : 28), 1};
+    report::Context report_context{std::string{version}, compare->parsed() ? "compare" : "query",
+        question, transport_text, *budget, ca_file};
 
     if (compare->parsed()) {
-        return run_comparison(question, compare_servers, mode, *budget);
+        return run_comparison(question, compare_servers, mode, *budget,
+                              std::move(report_context), output_path, overwrite);
     }
     if (!encrypted) {
         const auto server = net::parse_endpoint(server_text);
@@ -309,14 +372,24 @@ int run(int argc, char* argv[]) {
             return argument_error(std::format("IP 服务器地址无效，字节偏移为 {}。",
                                                server.error().offset));
         }
+        report_context.started_at = std::chrono::system_clock::now();
         const auto result = app::query_server(question, *server, mode, *budget);
+        int exit_code = 0;
         if (!result) {
             cli::print_error(stdout, stderr, net::format_endpoint(*server),
                              transport_text, question, result.error());
-            return query_exit_code(result.error());
+            exit_code = query_exit_code(result.error());
+        } else {
+            cli::print_result(stdout, *result);
         }
-        cli::print_result(stdout, *result);
-        return 0;
+        if (!output_path.empty()) {
+            auto item = result ? report::make_result(*result) :
+                report::make_failure(net::format_endpoint(*server), result.error());
+            return save_report(report_context, output_path, overwrite,
+                result ? result->elapsed : result.error().elapsed,
+                nlohmann::json::array({std::move(item)}), exit_code);
+        }
+        return exit_code;
     }
 
     const bool doh = doh_option->count() != 0;
@@ -332,14 +405,25 @@ int run(int argc, char* argv[]) {
         return argument_error("--ca-file 必须是可读、非空且具有证书边界的 PEM 文件。");
     }
     // 加密查询始终交给严格校验证书的用例；失败不能切换到普通 DNS。
+    report_context.transport = doh ? "doh" : "dot";
+    report_context.started_at = std::chrono::system_clock::now();
     const auto result = app::query_encrypted(question, *server, *budget, tls);
+    int exit_code = 0;
     if (!result) {
         cli::print_error(stdout, stderr, server->address,
                          doh ? "doh" : "dot", question, result.error());
-        return query_exit_code(result.error());
+        exit_code = query_exit_code(result.error());
+    } else {
+        cli::print_result(stdout, *result);
     }
-    cli::print_result(stdout, *result);
-    return 0;
+    if (!output_path.empty()) {
+        auto item = result ? report::make_result(*result) :
+            report::make_failure(server->address, result.error());
+        return save_report(report_context, output_path, overwrite,
+            result ? result->elapsed : result.error().elapsed,
+            nlohmann::json::array({std::move(item)}), exit_code);
+    }
+    return exit_code;
 }
 
 /// 尽力输出内部错误，避免错误流失效时再次抛出而中止退出码处理。

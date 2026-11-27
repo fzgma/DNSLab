@@ -21,7 +21,7 @@ function(dnslab_register_tests cli_target unit_target integration_target version
             -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tests/cli_smoke.cmake")
     set_tests_properties(dnslab_cli_smoke PROPERTIES TIMEOUT 30 LABELS smoke)
 
-    foreach(suite encrypted_query plain_query_cli compare_cli)
+    foreach(suite encrypted_query plain_query_cli compare_cli report_cli)
         set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tests/integration/${suite}_tests.py")
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${script}" --list-cases
             RESULT_VARIABLE discovery_result OUTPUT_VARIABLE cases
@@ -39,7 +39,7 @@ function(dnslab_register_tests cli_target unit_target integration_target version
                 COMMAND "${Python3_EXECUTABLE}" "${script}"
                     --executable "$<TARGET_FILE:${cli_target}>" --case "${case}")
             set_tests_properties("cli_${case}" PROPERTIES TIMEOUT 10 LABELS integration)
-            if(suite STREQUAL "encrypted_query")
+            if(suite STREQUAL "encrypted_query" OR suite STREQUAL "report_cli")
                 set_tests_properties("cli_${case}" PROPERTIES RESOURCE_LOCK dnslab_test_crl)
             endif()
         endforeach()

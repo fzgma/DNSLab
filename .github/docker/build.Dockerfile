@@ -9,6 +9,6 @@ RUN dnf install -y gcc-toolset-15-gcc gcc-toolset-15-gcc-c++ \
     && dnf clean all
 ENV PATH="/opt/python/cp312-cp312/bin:${PATH}"
 RUN python -m pip install --no-cache-dir --disable-pip-version-check \
-        cmake==3.31.6 ninja==1.11.1.3
+        cmake==3.31.6 ninja==1.11.1.3 jsonschema==4.23.0
 
 WORKDIR /workspace

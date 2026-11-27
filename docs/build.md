@@ -4,7 +4,7 @@
 
 ## 环境与依赖
 
-要求 CMake 3.25+、Ninja、支持 `std::expected` 和 `std::print` 的 C++23 工具链、CLI11、Catch2 3、libcurl、Python 3.10+。libcurl 必须支持 TLS、HTTP/2 和 c-ares，配置阶段检查 C++23 编译及链接能力。
+要求 CMake 3.25+、Ninja、支持 `std::expected` 和 `std::print` 的 C++23 工具链、CLI11、Catch2 3、libcurl、nlohmann_json 3.11+、Python 3.10+ 及测试包 jsonschema。libcurl 必须支持 TLS、HTTP/2 和 c-ares，配置阶段检查 C++23 编译及链接能力。
 
 | 预设 | 环境 | 依赖 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@
 | `msvc-debug` | Windows x64 MSVC | vcpkg，`x64-windows-static` |
 | `linux-debug` | Linux GCC | 发行版开发包 |
 
-所有命令从仓库根目录执行，产物位于 `build-<预设名>`。切换工具链或依赖来源时首次配置加 `--fresh`，非默认依赖位置通过 `CMAKE_PREFIX_PATH` 指定。CLI11、Catch2 使用 Config 包，CURL 支持 Config 包及 FindCURL。
+所有命令从仓库根目录执行，产物位于 `build-<预设名>`。切换工具链或依赖来源时首次配置加 `--fresh`，非默认依赖位置通过 `CMAKE_PREFIX_PATH` 指定。CLI11、Catch2、nlohmann_json 使用 Config 包，CURL 支持 Config 包及 FindCURL。
 
 ## MSYS2 UCRT64
 
@@ -22,7 +22,8 @@
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
   mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-cli11 \
   mingw-w64-ucrt-x86_64-catch mingw-w64-ucrt-x86_64-curl \
-  mingw-w64-ucrt-x86_64-python
+  mingw-w64-ucrt-x86_64-nlohmann-json mingw-w64-ucrt-x86_64-python \
+  mingw-w64-ucrt-x86_64-python-jsonschema
 ```
 
 `curl --version` 的 `AsynchDNS` 可能使用线程解析，项目要求 `curl_version_info()->ares` 非空。已核对的原生 curl 8.23.0 缺少 c-ares，需手动准备以下 libcurl。
@@ -59,6 +60,7 @@ $dnslabBaseline = (Get-Content vcpkg.json -Raw -Encoding UTF8 | ConvertFrom-Json
 git -C build-deps/vcpkg checkout $dnslabBaseline
 $env:VCPKG_ROOT = Join-Path $PWD 'build-deps/vcpkg'
 & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+python -m pip install jsonschema==4.23.0
 cmake --preset msvc-debug
 cmake --build --preset msvc-debug --parallel
 ctest --preset msvc-debug
@@ -69,7 +71,7 @@ Copy-Item .\build-msvc-debug\dnslab.exe .\dnslab.exe -Force
 
 ## Linux
 
-使用系统 GCC 和开发包。Ubuntu/Debian 常见包名为 `g++`、`cmake`、`ninja-build`、`libcli11-dev`、`catch2`、`libcurl4-openssl-dev`、`python3`，Arch 为 `gcc`、`cmake`、`ninja`、`cli11`、`catch2`、`curl`、`python`。安装前核对版本及 libcurl 的 c-ares 能力，缺失依赖由开发者准备。
+使用系统 GCC 和开发包。Ubuntu/Debian 常见包名为 `g++`、`cmake`、`ninja-build`、`libcli11-dev`、`catch2`、`libcurl4-openssl-dev`、`nlohmann-json3-dev`、`python3`、`python3-jsonschema`，Arch 为 `gcc`、`cmake`、`ninja`、`cli11`、`catch2`、`curl`、`nlohmann-json`、`python`、`python-jsonschema`。安装前核对版本及 libcurl 的 c-ares 能力，缺失依赖由开发者准备。
 
 ```bash
 cmake --preset linux-debug
@@ -82,7 +84,7 @@ Windows 从根目录使用 `.\dnslab`，Linux 使用 `./dnslab`。VS Code 安装
 
 ## 测试
 
-测试离线执行，IPv4/IPv6 都需通过。`smoke` 验证命令入口，`unit` 验证内存逻辑，`integration` 验证回环网络与加密传输，可用 `ctest --preset mingw-debug -L '^unit$'` 筛选。单元及集成用例上限 10 秒，冒烟测试 30 秒。
+测试离线执行，IPv4/IPv6 都需通过。报告用例使用仓库内 Schema 和 jsonschema 验证真实命令输出，覆盖并发发布、覆盖保护及写入失败。`smoke` 验证命令入口，`unit` 验证内存逻辑，`integration` 验证回环网络与加密传输，可用 `ctest --preset mingw-debug -L '^unit$'` 筛选。单元及集成用例上限 10 秒，冒烟测试 30 秒。
 
 TLS 测试固定占用 `127.0.0.1:18453` 提供撤销列表，同一套加密测试避免跨 CTest 进程并行运行。证书维护见 [TLS 夹具说明](../tests/fixtures/tls/README.md)。
 
@@ -101,7 +103,6 @@ Windows 使用 MSVC 静态 Release，Linux 构建一次后在三个发行版测�
 
 ## 待办
 
-- [ ] 实现 JSON 报告、Schema、覆盖保护及失败处理，补齐离线测试和各平台验收。
 - [ ] 验证真实 HTTP/2 协商。
 - [ ] 在干净 UCRT64 环境复验依赖准备，在 MSVC/Linux 目标环境复验预设与依赖发现。
 - [ ] 在 Windows Actions 复验加密测试服务修复。

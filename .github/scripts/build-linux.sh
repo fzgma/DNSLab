@@ -75,10 +75,11 @@ done
 test -f "$dnslab_build/dnslab-test-metadata.cmake"
 test -f "$dnslab_build/test-support/Catch.cmake"
 test -f "$dnslab_build/test-support/CatchAddTests.cmake"
+test -f "$dnslab_build/report-v1.schema.json"
 (
     cd "$dnslab_build"
-    sha256sum "${dnslab_programs[@]}" dnslab-test-metadata.cmake test-support/* > SHA256SUMS
+    sha256sum "${dnslab_programs[@]}" dnslab-test-metadata.cmake report-v1.schema.json test-support/* > SHA256SUMS
     tar -czf dnslab-linux-x86_64.tar.gz \
-        "${dnslab_programs[@]}" dnslab-test-metadata.cmake test-support SHA256SUMS
+        "${dnslab_programs[@]}" dnslab-test-metadata.cmake report-v1.schema.json test-support SHA256SUMS
     sha256sum dnslab-linux-x86_64.tar.gz
 )

@@ -39,6 +39,8 @@ jobs:
           "VCPKG_ROOT=$vcpkgDirectory" >> $env:GITHUB_ENV
       - name: 使用默认 Visual Studio 工具链配置静态 Release
         run: |
+          python -m pip install --disable-pip-version-check jsonschema==4.23.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 使用运行器当前默认的 Visual Studio，不固定生成器或工具集版本。
           cmake -S . -B build -A x64 `
             "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
@@ -80,6 +82,7 @@ jobs:
             build/Release/dnslab.exe
             build/Release/dnslab_tests.exe
             build/Release/dnslab_integration_tests.exe
+            build/Release/report-v1.schema.json
           if-no-files-found: error
           retention-days: 14
       - name: 保存 Windows 失败日志

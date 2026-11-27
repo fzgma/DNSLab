@@ -4,7 +4,7 @@
 
 DNSLab 向用户指定的 DNS 服务器查询域名，展示响应、记录与耗时，帮助学习 DNS 协议和排查解析问题。
 
-当前开发代码支持单服务器 **UDP、TCP、DoH 和 DoT 查询**，以及多个普通 DNS 服务器的 **compare 比较**。JSON 报告仍待实现。`v0.1.0` 标签提供单服务器查询，比较功能请从当前源码构建。后续任务见[待办](docs/todo.md)。
+当前开发代码支持单服务器 **UDP、TCP、DoH 和 DoT 查询**，以及多个普通 DNS 服务器的 **compare 比较**。支持保存带 Schema 的 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较与报告功能请从当前源码构建。后续任务见[待办](docs/todo.md)。
 
 ## 1. 功能
 
@@ -12,6 +12,7 @@ DNSLab 向用户指定的 DNS 服务器查询域名，展示响应、记录与�
 - **UDP 与 TCP**：支持显式选择传输，默认在有效 UDP 截断响应后回退 TCP。
 - **DoH 与 DoT**：直接指定 HTTPS 地址或 TLS 服务器，严格校验证书和服务器身份，可指定私有 CA。
 - **服务器比较**：依次查询多个不同 IP 端点，保留各自结果并展示响应差异；单台失败不取消后续查询。
+- **JSON 报告**：保存完整响应、失败及回退过程，默认保护已有文件，可显式覆盖。
 - **有限等待**：整个查询共用一个超时预算，回退、握手和部分收发不重置计时。
 - **过程与错误**：显示实际传输和尝试记录，区分参数错误、查询失败与 DNS 响应码。
 - **帮助与版本**：支持顶层和查询帮助，`--version` / `-V` 显示版本。
@@ -109,12 +110,14 @@ DNSLab 0.1.0
 | `--transport auto\|udp\|tcp` | `-T` | 普通 DNS 的传输方式 |
 | `--timeout-ms <n>` | — | 查询总预算 |
 | `--ca-file <path>` | — | 加密查询使用指定 CA 文件 |
+| `--output <path>` | `-o` | 保存 JSON 报告 |
+| `--force` | `-f` | 配合 `--output` 允许覆盖 |
 
-`query` 在 `--server`、`--doh`、`--dot` 中选一；`compare` 重复指定 `--server`，只接受普通 IP 端点。默认值、组合限制和退出码见[命令行接口](docs/cli.md)，名称与服务器输入规则见[输入校验](docs/validation.md)。报告选项尚未提供。
+`query` 在 `--server`、`--doh`、`--dot` 中选一；`compare` 重复指定 `--server`，只接受普通 IP 端点。默认值、组合限制和退出码见[命令行接口](docs/cli.md)，名称与服务器输入规则见[输入校验](docs/validation.md)。查询或比较后可加 `-o report.json` 保存报告，使用 `--force` 显式允许覆盖。
 
 ## 4. 从源码构建
 
-要求 **CMake 3.25+、支持 C++23 的 `std::expected` 与 `std::print` 的编译器与标准库、CLI11、Catch2 v3、libcurl，以及用于测试的 Python 3.10+**。MSYS2 UCRT64 优先使用 pacman，Linux 本机使用发行版原生开发包，MSVC 使用仓库固定的 vcpkg 清单。libcurl 必须支持 TLS、HTTP/2 和 c-ares 异步 DNS，原生包能力不足时需另行准备。
+要求 **CMake 3.25+、支持 C++23 的 `std::expected` 与 `std::print` 的编译器与标准库、CLI11、Catch2 v3、libcurl、nlohmann_json 3.11+，以及用于测试的 Python 3.10+ 和 jsonschema**。MSYS2 UCRT64 优先使用 pacman，Linux 本机使用发行版原生开发包，MSVC 使用仓库固定的 vcpkg 清单。libcurl 必须支持 TLS、HTTP/2 和 c-ares 异步 DNS，原生包能力不足时需另行准备。
 
 按构建说明在 UCRT64 终端准备原生依赖和符合要求的 libcurl 后，Windows GCC 使用以下预设，自建依赖的路径配置见构建说明。
 
@@ -137,7 +140,8 @@ Linux 使用 `linux-debug`，MSVC 使用 `msvc-debug`。依赖安装、VS Code �
 │   ├── cli/            # 终端结果与错误展示
 │   ├── dns/            # 基础类型、字节工具、域名与报文处理
 │   ├── net/            # 端点、查询预算与普通及加密传输
-│   └── app/            # 响应匹配、单服务器查询、自动回退与比较
+│   ├── app/            # 响应匹配、单服务器查询、自动回退与比较
+│   └── report/         # JSON 报告序列化与文件保存
 ├── tests/
 │   ├── main.cpp        # 测试入口与 Windows 中文参数处理
 │   ├── unit/           # 报文处理与网络基础测试
@@ -156,7 +160,7 @@ Linux 使用 `linux-debug`，MSVC 使用 `msvc-debug`。依赖安装、VS Code �
 
 ## 6. 限制
 
-- JSON 报告仍待实现；暂不支持加密服务器比较、其他查询类型、DNSSEC 验证和 IDN 自动转换。
+- 暂不支持加密服务器比较、其他查询类型、DNSSEC 验证和 IDN 自动转换。
 - 比较按输入顺序逐台执行，每台有独立预算，总耗时可能超过单台超时；差异仅供观察，不代表答案正确性或服务器排名。
 - DoH 使用 POST；DoT 不协商自定义 `dot` ALPN。加密连接失败不回退明文，也不使用代理环境变量。
 - 查询会发送给指定服务器；加密服务器名称的初次解析可能使用本机配置的普通 DNS。

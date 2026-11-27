@@ -6,6 +6,7 @@
   "dependencies": [
     "cli11",
     "catch2",
+    "nlohmann-json",
     {
       "name": "curl",
       "default-features": false,
