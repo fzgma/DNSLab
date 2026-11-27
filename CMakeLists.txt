@@ -51,20 +51,27 @@ if(NOT DNSLAB_HAS_STD_PRINT AND NOT DNSLAB_HAS_STD_PRINT_WITH_STDCXXEXP)
     message(FATAL_ERROR "DNSLab 需要支持 C++23 std::print 的编译器与标准库，请升级工具链。")
 endif()
 
-# 在依赖未配置时给出可直接执行的预设入口。
+# 查找配置包，并在缺少依赖时说明开发包准备方式。
 macro(dnslab_require_package package)
     find_package(${package} ${ARGN} CONFIG QUIET)
     if(NOT ${package}_FOUND)
         message(FATAL_ERROR
-            "未找到 ${package} 的 CMake 配置包。请先按 docs/build.md 准备 vcpkg，"
-            "再运行 cmake --preset mingw-debug（Windows GCC）、msvc-debug（Windows MSVC）"
-            "或 linux-debug（Linux）。已有依赖可设置 CMAKE_PREFIX_PATH。"
-            "VS Code 请使用 CMake: Select Configure Preset 选择对应预设，避免复用缺少工具链的旧缓存。")
+            "未找到满足要求的 ${package} ${ARGN} CMake 配置包。"
+            "请按 docs/build.md 准备对应开发包，已有依赖可设置 CMAKE_PREFIX_PATH。")
     endif()
 endmacro()
 
 dnslab_require_package(CLI11)
-dnslab_require_package(CURL)
+# 优先使用库提供的配置包，也支持发行版通过 CMake FindCURL 模块导出的目标。
+find_package(CURL CONFIG QUIET)
+if(NOT CURL_FOUND)
+    find_package(CURL MODULE QUIET)
+endif()
+if(NOT CURL_FOUND OR NOT TARGET CURL::libcurl)
+    message(FATAL_ERROR
+        "未找到提供 CURL::libcurl 的 libcurl 开发包。请按 docs/build.md 准备依赖，"
+        "需要 TLS、HTTP/2 和 c-ares 异步 DNS 支持。已有依赖可设置 CMAKE_PREFIX_PATH。")
+endif()
 
 add_library(dnslab_core STATIC
     src/dns/byte_utils.cpp

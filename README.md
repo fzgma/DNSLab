@@ -18,40 +18,74 @@ DNSLab 向用户指定的 DNS 服务器查询域名，展示响应、记录与�
 
 ## 2. 快速开始
 
-先按照[构建说明](docs/build.md)从源码生成程序。以下命令从仓库根目录执行。
+先按照[构建说明](docs/build.md)从源码生成程序。构建产物默认位于独立的 `build-*` 目录。为了让使用命令不依赖具体编译器或构建预设，将生成的可执行文件复制到仓库根目录：Windows 命名为 `dnslab.exe`，Linux 命名为 `dnslab`。此后分别统一使用 `.\dnslab` 和 `./dnslab` 作为调用入口。以下命令均从仓库根目录执行。
 
 ### Windows
 
-使用 Windows GCC 构建预设后：
+构建完成后，根据使用的工具链执行对应的复制命令。
+
+```powershell
+# MSYS2 UCRT64 GCC
+Copy-Item .\build-mingw-debug\dnslab.exe .\dnslab.exe -Force
+
+# MSVC（使用 MSVC 预设时）
+# Copy-Item .\build-msvc-debug\dnslab.exe .\dnslab.exe -Force
+```
+
+之后统一使用 `.\dnslab` 调用 `dnslab.exe`（命令中省略 `.exe`）：
 
 ```powershell
 # 查看帮助
-.\build-mingw-debug\dnslab.exe --help
+.\dnslab --help
 
 # 查看版本
-.\build-mingw-debug\dnslab.exe --version
+.\dnslab --version
 
-# 普通查询，以及加密查询
-.\build-mingw-debug\dnslab.exe query example.com --server 1.1.1.1
-.\build-mingw-debug\dnslab.exe query example.com --doh https://cloudflare-dns.com/dns-query
-.\build-mingw-debug\dnslab.exe query example.com --dot dns.google --type AAAA
-.\build-mingw-debug\dnslab.exe compare example.com -s 1.1.1.1 -s 8.8.8.8
+# 普通 DNS 查询
+.\dnslab query example.com --server 1.1.1.1
+
+# DNS over HTTPS
+.\dnslab query example.com --doh https://cloudflare-dns.com/dns-query
+
+# DNS over TLS
+.\dnslab query example.com --dot dns.google --type AAAA
+
+# 比较多个 DNS 服务器
+.\dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8
 ```
-
-如果使用 MSVC 预设，运行 `build-msvc-debug/dnslab.exe`。VS Code 的工具链与独立构建目录配置见[构建说明](docs/build.md#vs-code)。
 
 ### Linux
 
+构建完成后，将程序复制到仓库根目录：
+
 ```bash
-./build-linux-debug/dnslab --help
-./build-linux-debug/dnslab --version
-./build-linux-debug/dnslab query example.com --server 1.1.1.1 --transport tcp
-./build-linux-debug/dnslab query example.com --doh https://cloudflare-dns.com/dns-query
-./build-linux-debug/dnslab query example.com --dot dns.google
-./build-linux-debug/dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8
+cp ./build-linux-debug/dnslab ./dnslab
+chmod +x ./dnslab
 ```
 
-版本输出：
+之后统一使用 `./dnslab` 调用程序：
+
+```bash
+# 查看帮助
+./dnslab --help
+
+# 查看版本
+./dnslab --version
+
+# 普通 DNS 查询
+./dnslab query example.com --server 1.1.1.1
+
+# DNS over HTTPS
+./dnslab query example.com --doh https://cloudflare-dns.com/dns-query
+
+# DNS over TLS
+./dnslab query example.com --dot dns.google --type AAAA
+
+# 比较多个 DNS 服务器
+./dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8
+```
+
+版本输出示例：
 
 ```text
 DNSLab 0.1.0
@@ -80,11 +114,11 @@ DNSLab 0.1.0
 
 ## 4. 从源码构建
 
-要求 **CMake 3.25+、支持 C++23 的 `std::expected` 与 `std::print` 的编译器与标准库、CLI11、Catch2 v3、libcurl，以及用于测试的 Python 3.10+**。建议使用仓库固定的 vcpkg 清单准备依赖。
+要求 **CMake 3.25+、支持 C++23 的 `std::expected` 与 `std::print` 的编译器与标准库、CLI11、Catch2 v3、libcurl，以及用于测试的 Python 3.10+**。MSYS2 UCRT64 优先使用 pacman，Linux 本机使用发行版原生开发包，MSVC 使用仓库固定的 vcpkg 清单。libcurl 必须支持 TLS、HTTP/2 和 c-ares 异步 DNS，原生包能力不足时需另行准备。
 
-按构建说明准备 vcpkg 后，Windows GCC 可直接使用预设：
+按构建说明在 UCRT64 终端准备原生依赖和符合要求的 libcurl 后，Windows GCC 使用以下预设，自建依赖的路径配置见构建说明。
 
-```powershell
+```bash
 cmake --preset mingw-debug
 cmake --build --preset mingw-debug --parallel
 ctest --preset mingw-debug
