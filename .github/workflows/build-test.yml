@@ -39,7 +39,8 @@ jobs:
           "VCPKG_ROOT=$vcpkgDirectory" >> $env:GITHUB_ENV
       - name: 使用默认 Visual Studio 工具链配置静态 Release
         run: |
-          python -m pip install --disable-pip-version-check jsonschema==4.23.0
+          $dnslabPython = (Get-Command python -CommandType Application).Source
+          & $dnslabPython -m pip install --disable-pip-version-check jsonschema==4.23.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 使用运行器当前默认的 Visual Studio，不固定生成器或工具集版本。
           cmake -S . -B build -A x64 `
@@ -48,6 +49,7 @@ jobs:
             -DVCPKG_HOST_TRIPLET=x64-windows-static `
             -DCMAKE_CONFIGURATION_TYPES=Release `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            "-DPython3_EXECUTABLE=$dnslabPython" `
             -DBUILD_TESTING=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path build/test-results -Force | Out-Null
