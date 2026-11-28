@@ -25,13 +25,24 @@ void check_invalid(const std::expected<EncryptedEndpoint, EncryptedError>& resul
 TEST_CASE("DoH 端点规范化服务器地址并保留路径和查询参数", "[encrypted][endpoint]") {
     const std::array pairs{
         std::pair{"https://DNS.Example/dns-query"sv, "https://dns.example:443/dns-query"sv},
-        std::pair{"HTTPS://LOCALHOST"sv, "https://localhost:443/"sv},
-        std::pair{"https://dns.example./"sv, "https://dns.example:443/"sv},
+        std::pair{"HTTPS://LOCALHOST"sv, "https://localhost:443/dns-query"sv},
+        std::pair{"https://dns.example./"sv, "https://dns.example:443/dns-query"sv},
+        std::pair{"dns.example"sv, "https://dns.example:443/dns-query"sv},
+        std::pair{"dns.example/"sv, "https://dns.example:443/dns-query"sv},
+        std::pair{"dns.example/dns-query"sv, "https://dns.example:443/dns-query"sv},
+        std::pair{"dns.example/custom/path"sv, "https://dns.example:443/custom/path"sv},
+        std::pair{"https://dns.example/custom/path"sv, "https://dns.example:443/custom/path"sv},
+        std::pair{"dns.example:8443?x=A%2Fb"sv, "https://dns.example:8443/dns-query?x=A%2Fb"sv},
+        std::pair{"https://dns.example/?x=1"sv, "https://dns.example:443/dns-query?x=1"sv},
+        std::pair{"dns.example?next=https://example.com"sv,
+                  "https://dns.example:443/dns-query?next=https://example.com"sv},
+        std::pair{"127.0.0.1:8443"sv, "https://127.0.0.1:8443/dns-query"sv},
+        std::pair{"[::1]:8443/dns-query"sv, "https://[::1]:8443/dns-query"sv},
         std::pair{"https://127.0.0.1:8443/dns-query?x=A%2Fb"sv,
                   "https://127.0.0.1:8443/dns-query?x=A%2Fb"sv},
         std::pair{"https://[2001:0DB8:0:0:0:0:0:1]/dns-query"sv,
                   "https://[2001:db8::1]:443/dns-query"sv},
-        std::pair{"https://[::1]:1?fixture=1"sv, "https://[::1]:1/?fixture=1"sv},
+        std::pair{"https://[::1]:1?fixture=1"sv, "https://[::1]:1/dns-query?fixture=1"sv},
         std::pair{"https://xn--bcher-kva.example:65535/Case%20Sensitive"sv,
                   "https://xn--bcher-kva.example:65535/Case%20Sensitive"sv},
     };
@@ -41,6 +52,9 @@ TEST_CASE("DoH 端点规范化服务器地址并保留路径和查询参数", "[
         REQUIRE(endpoint.has_value());
         CHECK(endpoint->transport == EncryptedTransport::Doh);
         CHECK(endpoint->address == expected);
+        const auto repeated = parse_doh_endpoint(endpoint->address);
+        REQUIRE(repeated.has_value());
+        CHECK(*repeated == *endpoint);
     }
 }
 
@@ -67,7 +81,9 @@ TEST_CASE("DoT 端点保留地址身份且默认使用 853 端口", "[encrypted]
 
 TEST_CASE("DoH 必须使用不含凭据或片段的 HTTPS 地址", "[encrypted][endpoint]") {
     for (const auto input : {
-             "", "http://dns.example/dns-query", "ftp://dns.example/", "dns.example/dns-query",
+             "", "http://dns.example/dns-query", "ftp://dns.example/",
+             "//dns.example", "user@dns.example", "dns.example:0", "dns.example:65536",
+             "dns.example/path#fragment", "dns.example/%gg", "dns.example:/", "::1",
              "https://", "https:///dns-query", "https://user@dns.example/",
              "https://user:pass@dns.example/", "https://dns.example/#fragment",
              "https://dns.example:0/", "https://dns.example:65536/",
@@ -118,6 +134,12 @@ TEST_CASE("加密端点错误保留原始非法字节的偏移", "[encrypted][en
     const auto bad_port = parse_dot_endpoint("dns.example:8x3");
     check_invalid(bad_port);
     CHECK(bad_port.error().offset == 13);
+    const auto bad_doh_port = parse_doh_endpoint("dns.example:8x3");
+    check_invalid(bad_doh_port);
+    CHECK(bad_doh_port.error().offset == 13);
+    const auto bad_escape = parse_doh_endpoint("dns.example/%gg");
+    check_invalid(bad_escape);
+    CHECK(bad_escape.error().offset == 12);
     const auto empty = parse_doh_endpoint("");
     check_invalid(empty);
     CHECK(empty.error().offset == 0);

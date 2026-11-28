@@ -463,18 +463,24 @@ std::expected<void, EncryptedError> validate_tls_options(const TlsOptions& tls) 
     return {};
 }
 
-/// 解析 HTTPS 地址，规范化主机和端口，并验证路径中的百分号转义。
+/// 补齐 DoH 的 HTTPS 协议及默认路径，规范化主机端口并保留原输入错误偏移。
 std::expected<EncryptedEndpoint, EncryptedError> parse_doh_endpoint(std::string_view input) {
     const auto characters = validate_characters(input);
     if (!characters) {
         return std::unexpected(characters.error());
     }
-    if (input.size() < 8 || lowercase(input.substr(0, 8)) != "https://") {
-        return std::unexpected(invalid_endpoint());
+    std::size_t authority_start = 0;
+    const auto scheme_end = input.find("://");
+    if (scheme_end != std::string_view::npos && scheme_end < input.find_first_of("/?")) {
+        if (lowercase(input.substr(0, scheme_end)) != "https") {
+            return std::unexpected(invalid_endpoint());
+        }
+        authority_start = scheme_end + 3;
     }
-    const auto end = input.find_first_of("/?", 8);
+    const auto end = input.find_first_of("/?", authority_start);
     const auto host_end = end == std::string_view::npos ? input.size() : end;
-    const auto authority = parse_authority(input.substr(8, host_end - 8), 443, 8, false);
+    const auto authority = parse_authority(input.substr(authority_start, host_end - authority_start),
+                                          443, authority_start, false);
     if (!authority) {
         return std::unexpected(authority.error());
     }
@@ -488,7 +494,9 @@ std::expected<EncryptedEndpoint, EncryptedError> parse_doh_endpoint(std::string_
     }
     std::string suffix{input.substr(host_end)};
     if (suffix.empty() || suffix.front() == '?') {
-        suffix.insert(suffix.begin(), '/');
+        suffix.insert(0, "/dns-query");
+    } else if (suffix == "/" || suffix.starts_with("/?")) {
+        suffix.insert(1, "dns-query");
     }
     return EncryptedEndpoint{EncryptedTransport::Doh, "https://" + *authority + suffix};
 }

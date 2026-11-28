@@ -51,7 +51,7 @@ struct EncryptedError {
 [[nodiscard]] std::expected<void, EncryptedError>
 validate_tls_options(const TlsOptions& tls);
 
-/// 校验 HTTPS 目标并规范化主机和端口，保留路径与查询参数。
+/// 为 DoH 补齐 HTTPS 协议及默认 /dns-query 路径，保留已有具体路径与查询参数。
 [[nodiscard]] std::expected<EncryptedEndpoint, EncryptedError>
 parse_doh_endpoint(std::string_view input);
 

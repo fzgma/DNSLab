@@ -56,24 +56,9 @@ jobs:
       - name: 编译程序与全部测试
         id: build
         run: cmake --build build --config Release --parallel 2
-      - name: 运行冒烟测试
+      - name: 验证 Windows 独立运行并执行全部测试
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: >-
-          ctest --test-dir build -C Release -L '^smoke$' --output-on-failure --no-tests=error
-          --output-log "$env:GITHUB_WORKSPACE/build/test-results/smoke.log"
-          --output-junit "$env:GITHUB_WORKSPACE/build/test-results/smoke.xml"
-      - name: 运行单元测试
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: >-
-          ctest --test-dir build -C Release -L '^unit$' --output-on-failure --no-tests=error
-          --output-log "$env:GITHUB_WORKSPACE/build/test-results/unit.log"
-          --output-junit "$env:GITHUB_WORKSPACE/build/test-results/unit.xml"
-      - name: 运行本地网络集成测试
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: >-
-          ctest --test-dir build -C Release -L '^integration$' --output-on-failure --no-tests=error
-          --output-log "$env:GITHUB_WORKSPACE/build/test-results/integration.log"
-          --output-junit "$env:GITHUB_WORKSPACE/build/test-results/integration.xml"
+        run: ./scripts/test-windows-portable.ps1 -BuildDirectory build -Configuration Release
       - name: 保存 Windows 产物
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v7

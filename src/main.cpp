@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdio>
 #include <exception>
+#include <expected>
 #include <format>
 #include <print>
 #include <span>
@@ -137,10 +138,11 @@ std::string_view report_operation_name(dnslab::report::WriteOperation operation)
 }
 
 /// 保存完整报告，生成或写入失败时返回内部错误并保留终端查询结果。
+template <typename MakeResults>
 int save_report(const dnslab::report::Context& context, std::string_view path, bool overwrite,
-                std::chrono::microseconds elapsed, nlohmann::json results, int exit_code) {
+                std::chrono::microseconds elapsed, MakeResults&& make_results, int exit_code) {
     try {
-        const auto content = dnslab::report::make_document(context, elapsed, std::move(results)).dump(2) + "\n";
+        const auto content = dnslab::report::make_document(context, elapsed, make_results()).dump(2) + "\n";
         const auto saved = dnslab::report::write_file(path, content, overwrite);
         if (!saved) {
             std::println(stderr, "报告保存失败: {}（系统错误码 {}）。",
@@ -153,6 +155,29 @@ int save_report(const dnslab::report::Context& context, std::string_view path, b
         std::println(stderr, "报告生成或保存失败。");
         return 3;
     }
+}
+
+/// 统一普通和加密查询的终端输出、报告保存及退出码优先级。
+template <typename Result>
+int finish_query(const std::expected<Result, dnslab::app::QueryError>& result,
+                 std::string_view server, const dnslab::report::Context& context,
+                 std::string_view output_path, bool overwrite) {
+    using namespace dnslab;
+    int exit_code = 0;
+    if (result) {
+        cli::print_result(stdout, *result);
+    } else {
+        cli::print_error(stdout, stderr, server, context.transport, context.question, result.error());
+        exit_code = query_exit_code(result.error());
+    }
+    if (output_path.empty()) {
+        return exit_code;
+    }
+    return save_report(context, output_path, overwrite,
+        result ? result->elapsed : result.error().elapsed, [&] {
+            auto item = result ? report::make_result(*result) : report::make_failure(server, result.error());
+            return nlohmann::json::array({std::move(item)});
+        }, exit_code);
 }
 
 /// 校验全部服务器后执行比较，展示每项结果并按内部错误优先的规则返回退出码。
@@ -198,7 +223,7 @@ int run_comparison(const dnslab::dns::DnsQuestion& question,
     }
     if (!output_path.empty()) {
         return save_report(context, output_path, overwrite, result->elapsed,
-                           report::make_results(*result), exit_code);
+                           [&] { return report::make_results(*result); }, exit_code);
     }
     return exit_code;
 }
@@ -245,7 +270,7 @@ int run(int argc, char* argv[]) {
     auto* server_option = single_value(query->add_option(
         "-s,--server", server_text, "普通 DNS 的 IP 地址与可选端口，默认端口为 53"))->type_name("地址");
     auto* doh_option = single_value(query->add_option(
-        "--doh", doh_text, "DoH 服务器的 HTTPS 地址"))->type_name("HTTPS地址");
+        "--doh", doh_text, "DoH 地址，缺省补 https:// 和 /dns-query"))->type_name("HTTPS地址");
     auto* dot_option = single_value(query->add_option(
         "--dot", dot_text, "DoT 服务器的主机名或 IP，默认端口为 853"))->type_name("主机[:端口]");
     single_value(query->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
@@ -374,22 +399,7 @@ int run(int argc, char* argv[]) {
         }
         report_context.started_at = std::chrono::system_clock::now();
         const auto result = app::query_server(question, *server, mode, *budget);
-        int exit_code = 0;
-        if (!result) {
-            cli::print_error(stdout, stderr, net::format_endpoint(*server),
-                             transport_text, question, result.error());
-            exit_code = query_exit_code(result.error());
-        } else {
-            cli::print_result(stdout, *result);
-        }
-        if (!output_path.empty()) {
-            auto item = result ? report::make_result(*result) :
-                report::make_failure(net::format_endpoint(*server), result.error());
-            return save_report(report_context, output_path, overwrite,
-                result ? result->elapsed : result.error().elapsed,
-                nlohmann::json::array({std::move(item)}), exit_code);
-        }
-        return exit_code;
+        return finish_query(result, net::format_endpoint(*server), report_context, output_path, overwrite);
     }
 
     const bool doh = doh_option->count() != 0;
@@ -408,22 +418,7 @@ int run(int argc, char* argv[]) {
     report_context.transport = doh ? "doh" : "dot";
     report_context.started_at = std::chrono::system_clock::now();
     const auto result = app::query_encrypted(question, *server, *budget, tls);
-    int exit_code = 0;
-    if (!result) {
-        cli::print_error(stdout, stderr, server->address,
-                         doh ? "doh" : "dot", question, result.error());
-        exit_code = query_exit_code(result.error());
-    } else {
-        cli::print_result(stdout, *result);
-    }
-    if (!output_path.empty()) {
-        auto item = result ? report::make_result(*result) :
-            report::make_failure(server->address, result.error());
-        return save_report(report_context, output_path, overwrite,
-            result ? result->elapsed : result.error().elapsed,
-            nlohmann::json::array({std::move(item)}), exit_code);
-    }
-    return exit_code;
+    return finish_query(result, server->address, report_context, output_path, overwrite);
 }
 
 /// 尽力输出内部错误，避免错误流失效时再次抛出而中止退出码处理。

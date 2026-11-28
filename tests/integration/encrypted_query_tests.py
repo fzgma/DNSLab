@@ -362,11 +362,12 @@ class TlsServer:
 
 
 def invoke(server, *, transport=None, ca=True, timeout=1500, query_type="A", env=None,
-           host="127.0.0.1", ca_file=None):
+           host="127.0.0.1", ca_file=None, endpoint=None):
     """运行真实查询命令并收集退出码及 UTF-8 输出。"""
     transport = transport or server.transport
-    endpoint = (f"https://{host}:{server.port}/dns-query?fixture=1" if transport == "doh"
-                else f"{host}:{server.port}")
+    if endpoint is None:
+        endpoint = (f"https://{host}:{server.port}/dns-query?fixture=1" if transport == "doh"
+                    else f"{host}:{server.port}")
     command = [str(EXECUTABLE), "query", "example.com", "--" + transport, endpoint,
                "--type", query_type, "--timeout-ms", str(timeout)]
     if ca:
@@ -428,6 +429,26 @@ def answer_handler(kind="A", rcode=0):
         else:
             stream.sendall(struct.pack("!H", len(response)) + response)
     return handler
+
+
+@case
+def doh_completes_scheme_and_path():
+    """通过真实 HTTPS 请求验证默认补齐，并保留已有路径和查询参数。"""
+    for prefix, suffix, expected_path in (
+            ("", "", "/dns-query"),
+            ("https://", "", "/dns-query"),
+            ("", "/?fixture=1", "/dns-query?fixture=1"),
+            ("", "/dns-query?fixture=1", "/dns-query?fixture=1"),
+            ("https://", "/dns-query?fixture=1", "/dns-query?fixture=1"),
+            ("", "/custom?fixture=1", "/custom?fixture=1"),
+            ("https://", "/custom?fixture=1", "/custom?fixture=1")):
+        with TlsServer("doh", answer_handler()) as server:
+            endpoint = f"{prefix}127.0.0.1:{server.port}{suffix}"
+            result = invoke(server, endpoint=endpoint)
+        check_success(result, "doh", answer="192.0.2.10")
+        require(len(server.requests) == 1, server.requests)
+        require(server.requests[0]["path"] == expected_path, server.requests)
+        require(f"https://127.0.0.1:{server.port}{expected_path}" in result.stdout, result.stdout)
 
 
 @case

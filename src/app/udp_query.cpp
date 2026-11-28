@@ -39,24 +39,23 @@ std::expected<UdpQueryResult, UdpQueryError>
 query_udp(const dns::DnsQuestion& question, const net::Endpoint& server,
           std::chrono::milliseconds budget,
           std::optional<std::uint16_t> transaction_id) {
-    auto result = query_server(question, server, TransportMode::Udp, budget, transaction_id);
-    if (!result) {
-        const auto& error = result.error();
-        /// 保留普通查询的错误详情，并排除显式 UDP 不可能进入的加密传输错误。
-        const auto detail = std::visit([](const auto& value) -> UdpQueryErrorDetail {
-            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, net::EncryptedError>) {
-                // 显式 UDP 查询不会进入加密传输，此分支不可达。
-                std::unreachable();
-            } else {
-                return value;
-            }
-        }, error.detail);
-        return std::unexpected(UdpQueryError{
-            udp_error_code(error.code), detail, error.ignored_messages});
-    }
-    return UdpQueryResult{
-        std::move(result->server), std::move(result->question), result->transaction_id,
-        std::move(result->response), result->elapsed, result->ignored_messages};
+    return query_server(question, server, TransportMode::Udp, budget, transaction_id)
+        .transform_error([](const QueryError& error) {
+            // 保留错误详情，并排除显式 UDP 不可能进入的加密传输错误。
+            const auto detail = std::visit([](const auto& value) -> UdpQueryErrorDetail {
+                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, net::EncryptedError>) {
+                    std::unreachable();
+                } else {
+                    return value;
+                }
+            }, error.detail);
+            return UdpQueryError{udp_error_code(error.code), detail, error.ignored_messages};
+        })
+        .transform([](QueryResult&& result) {
+            return UdpQueryResult{
+                std::move(result.server), std::move(result.question), result.transaction_id,
+                std::move(result.response), result.elapsed, result.ignored_messages};
+        });
 }
 
 } // 命名空间 dnslab::app

@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.25)
 
 project(DNSLab VERSION 0.1.0 LANGUAGES CXX)
 
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -23,6 +27,22 @@ check_cxx_source_compiles([[
 ]] DNSLAB_HAS_STD_EXPECTED)
 if(NOT DNSLAB_HAS_STD_EXPECTED)
     message(FATAL_ERROR "DNSLab 需要支持 C++23 std::expected 的编译器与标准库，请升级工具链。")
+endif()
+
+check_cxx_source_compiles([[
+    #include <expected>
+    #if !defined(__cpp_lib_expected) || __cpp_lib_expected < 202211L
+    #error "需要支持 std::expected 单子操作的 C++23 标准库。"
+    #endif
+    int main() {
+        auto value = std::expected<int, int>{42}
+            .transform_error([](int error) { return error; })
+            .transform([](int result) { return result + 1; });
+        return value.value() == 43 ? 0 : 1;
+    }
+]] DNSLAB_HAS_STD_EXPECTED_MONADIC)
+if(NOT DNSLAB_HAS_STD_EXPECTED_MONADIC)
+    message(FATAL_ERROR "DNSLab 需要支持 C++23 std::expected transform/transform_error 的标准库，请升级工具链。")
 endif()
 
 set(dnslab_print_probe [[
@@ -63,6 +83,17 @@ endmacro()
 
 dnslab_require_package(CLI11)
 dnslab_require_package(nlohmann_json 3.11)
+if(WIN32)
+    set(CURL_USE_STATIC_LIBS ON)
+    if(MINGW)
+        # 原生包同时提供 .a 和 .dll.a；curl 的依赖查找也必须选择真正的静态库。
+        set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
+        set(CURL_USE_PKGCONFIG OFF)
+        set(CURL_USE_CMAKECONFIG OFF)
+        set(CARES_USE_STATIC_LIBS ON)
+        set(NGHTTP2_USE_STATIC_LIBS ON)
+    endif()
+endif()
 # 优先使用库提供的配置包，也支持发行版通过 CMake FindCURL 模块导出的目标。
 find_package(CURL CONFIG QUIET)
 if(NOT CURL_FOUND)
@@ -72,6 +103,16 @@ if(NOT CURL_FOUND OR NOT TARGET CURL::libcurl)
     message(FATAL_ERROR
         "未找到提供 CURL::libcurl 的 libcurl 开发包。请按 docs/build.md 准备依赖，"
         "需要 TLS、HTTP/2 和 c-ares 异步 DNS 支持。已有依赖可设置 CMAKE_PREFIX_PATH。")
+endif()
+set(dnslab_curl_target CURL::libcurl)
+if(WIN32)
+    if(TARGET CURL::libcurl_static)
+        set(dnslab_curl_target CURL::libcurl_static)
+    endif()
+    get_target_property(dnslab_curl_type ${dnslab_curl_target} TYPE)
+    if(dnslab_curl_type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "Windows 需要静态 libcurl，请按 docs/build.md 准备静态依赖并重新配置。")
+    endif()
 endif()
 
 add_library(dnslab_core STATIC
@@ -95,9 +136,14 @@ add_library(dnslab_core STATIC
 target_include_directories(dnslab_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(dnslab_core PUBLIC cxx_std_23)
 target_link_libraries(dnslab_core PUBLIC ${dnslab_print_libraries} nlohmann_json::nlohmann_json)
-target_link_libraries(dnslab_core PRIVATE CURL::libcurl)
+target_link_libraries(dnslab_core PRIVATE ${dnslab_curl_target})
 if(WIN32)
     target_link_libraries(dnslab_core PUBLIC ws2_32)
+    target_compile_definitions(dnslab_core PRIVATE CURL_STATICLIB)
+    if(MINGW)
+        # 同时静态链接 libstdc++、libgcc、winpthread，系统导入库仍由 Windows 提供。
+        target_link_options(dnslab_core INTERFACE -static -static-libgcc -static-libstdc++)
+    endif()
 endif()
 
 configure_file(cmake/version.hpp.in generated/dnslab/version.hpp @ONLY)
@@ -120,6 +166,11 @@ endfunction()
 
 dnslab_enable_warnings(dnslab_core)
 dnslab_enable_warnings(dnslab)
+
+if(WIN32)
+    include(cmake/DNSLabWindows.cmake)
+    dnslab_check_windows_imports(dnslab)
+endif()
 
 if(BUILD_TESTING)
     dnslab_require_package(Catch2 3)
@@ -156,6 +207,10 @@ if(BUILD_TESTING)
     target_link_libraries(dnslab_integration_tests PRIVATE
         dnslab_core Catch2::Catch2 CLI11::CLI11 Threads::Threads)
     dnslab_enable_warnings(dnslab_integration_tests)
+    if(WIN32)
+        dnslab_check_windows_imports(dnslab_tests)
+        dnslab_check_windows_imports(dnslab_integration_tests)
+    endif()
 
     include(cmake/DNSLabTests.cmake)
     dnslab_register_tests(dnslab dnslab_tests dnslab_integration_tests "${PROJECT_VERSION}")

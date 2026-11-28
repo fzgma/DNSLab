@@ -4,11 +4,11 @@
 
 ## 环境与依赖
 
-要求 CMake 3.25+、Ninja、支持 `std::expected` 和 `std::print` 的 C++23 工具链、CLI11、Catch2 3、libcurl、nlohmann_json 3.11+、Python 3.10+ 及测试包 jsonschema。libcurl 必须支持 TLS、HTTP/2 和 c-ares，配置阶段检查 C++23 编译及链接能力。
+要求 CMake 3.25+、Ninja、支持 `std::expected`（含 `transform` / `transform_error`）和 `std::print` 的 C++23 工具链、CLI11、Catch2 3、libcurl、nlohmann_json 3.11+、Python 3.10+ 及测试包 jsonschema。libcurl 必须支持 TLS、HTTP/2 和 c-ares，配置阶段检查 C++23 编译及链接能力。
 
 | 预设 | 环境 | 依赖 |
 | --- | --- | --- |
-| `mingw-debug` | Windows MSYS2 UCRT64 GCC | pacman，能力不足的 libcurl 单独构建 |
+| `mingw-debug` | Windows MSYS2 UCRT64 GCC | pacman 静态库，libcurl 单独构建 |
 | `msvc-debug` | Windows x64 MSVC | vcpkg，`x64-windows-static` |
 | `linux-debug` | Linux GCC | 发行版开发包 |
 
@@ -26,7 +26,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
   mingw-w64-ucrt-x86_64-python-jsonschema
 ```
 
-`curl --version` 的 `AsynchDNS` 可能使用线程解析，项目要求 `curl_version_info()->ares` 非空。已核对的原生 curl 8.23.0 缺少 c-ares，需手动准备以下 libcurl。
+Windows 要求静态依赖。原生 curl 8.23.0 缺少 c-ares，且 `.dll.a` 只是导入库，需手动准备静态 libcurl。
 
 ```bash
 pacman -S --needed perl tar mingw-w64-ucrt-x86_64-pkgconf \
@@ -34,21 +34,14 @@ pacman -S --needed perl tar mingw-w64-ucrt-x86_64-pkgconf \
 mkdir -p build-deps
 curl -fL https://curl.se/download/curl-8.23.0.tar.xz -o build-deps/curl-8.23.0.tar.xz
 tar -xf build-deps/curl-8.23.0.tar.xz -C build-deps
-cmake -S build-deps/curl-8.23.0 -B build-deps/curl-build -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/build-deps/curl-ucrt64" \
-  -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DBUILD_CURL_EXE=ON \
-  -DBUILD_TESTING=OFF -DCURL_USE_SCHANNEL=ON -DCURL_USE_OPENSSL=OFF \
-  -DENABLE_ARES=ON -DUSE_NGHTTP2=ON -DENABLE_UNICODE=ON
-cmake --build build-deps/curl-build --parallel
-cmake --install build-deps/curl-build
-export PATH="$PWD/build-deps/curl-ucrt64/bin:$PATH"
-cmake --preset mingw-debug -DCMAKE_PREFIX_PATH="$PWD/build-deps/curl-ucrt64"
+bash scripts/build-curl-ucrt64.sh build-deps/curl-8.23.0
+cmake --preset mingw-debug --fresh -DCMAKE_PREFIX_PATH="$PWD/build-deps/curl-ucrt64-static"
 cmake --build --preset mingw-debug --parallel
 ctest --preset mingw-debug
 cp build-mingw-debug/dnslab.exe ./dnslab.exe
 ```
 
-`ENABLE_UNICODE` 保证中文 CA 路径可用。运行时将自建 libcurl 的 `bin` 放在 UCRT64 `bin` 之前。若原生 libcurl 已满足全部要求，可直接使用原生包并省略上述独立构建及前缀设置。
+脚本只编译指定源码，复用原生 c-ares、nghttp2 静态库，保留 Schannel、HTTP/2、c-ares 和 Unicode，关闭压缩、SSH、PSL 等可选依赖。主程序和测试程序静态链接 GCC/C++ 运行库及 winpthread，运行时无需第三方 DLL 或 UCRT64 PATH；仅使用 Windows 自带系统 DLL。
 
 ## MSVC
 
@@ -68,7 +61,7 @@ ctest --preset msvc-debug
 Copy-Item .\build-msvc-debug\dnslab.exe .\dnslab.exe -Force
 ```
 
-已有 vcpkg 可设置 `VCPKG_ROOT`，默认入口为 `build-deps/vcpkg`。
+已有 vcpkg 可设置 `VCPKG_ROOT`，默认入口为 `build-deps/vcpkg`。项目使用静态 MSVC Runtime，三个 EXE 链接后均检查 DLL 导入，仅允许 Windows 系统库和 API Set；MinGW 使用 objdump，MSVC 使用 dumpbin。
 
 ## Linux
 
@@ -81,9 +74,11 @@ ctest --preset linux-debug
 cp build-linux-debug/dnslab ./dnslab
 ```
 
-Windows 从根目录使用 `.\dnslab`，Linux 使用 `./dnslab`。VS Code 安装 CMake Tools，在具备工具链和 DLL 搜索路径的环境启动，选择对应 Configure Preset。本机设置放入环境变量或 `CMakeUserPresets.json`。
+Windows 从根目录使用 `.\dnslab`，Linux 使用 `./dnslab`。VS Code 安装 CMake Tools，在具备工具链的环境启动，选择对应 Configure Preset。本机设置放入环境变量或 `CMakeUserPresets.json`。
 
 ## 测试
+
+Windows 可在开发 PowerShell 中运行 `./scripts/test-windows-portable.ps1 -BuildDirectory build-mingw-debug`（MSVC 加 `-Configuration Debug` 并指定对应目录）。脚本将三个 EXE 和 Schema 复制到临时目录验证启动，再以仅含 Windows 系统目录的 PATH 执行三类测试，日志写入构建目录的 `test-results`。
 
 测试离线执行，IPv4/IPv6 都需通过。报告用例使用仓库内 Schema 和 jsonschema 验证真实命令输出，覆盖并发发布、覆盖保护及写入失败。`smoke` 验证命令入口，`unit` 验证内存逻辑，`integration` 验证回环网络与加密传输，可用 `ctest --preset mingw-debug -L '^unit$'` 筛选。单元及集成用例上限 10 秒，冒烟测试 30 秒。
 
@@ -106,5 +101,4 @@ Windows 使用 MSVC 静态 Release，Linux 构建一次后在三个发行版测�
 
 - [ ] 验证真实 HTTP/2 协商。
 - [ ] 在干净 UCRT64 环境复验依赖准备，在 MSVC/Linux 目标环境复验预设与依赖发现。
-- [ ] 在 Windows Actions 复验加密测试服务修复。
 - [ ] 发布前完成 Windows/Linux 全量验收，核对使用示例、发布产物及首版交付。

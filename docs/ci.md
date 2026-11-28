@@ -24,8 +24,8 @@ flowchart TD
 
 1. 从 `vcpkg.json` 读取 baseline，检出并引导对应 vcpkg。
 2. 准备 Python jsonschema，显式指定 vcpkg toolchain、`x64-windows-static` 和静态 Runtime，配置 Release。
-3. 编译程序及两个测试程序。
-4. 依次执行 `smoke`、`unit`、`integration`，每类生成日志和 JUnit。一类失败后继续执行其余类别。
+3. 编译程序及两个测试程序，链接后检查 PE 导入，拒绝第三方 DLL。
+4. 通过 `scripts/test-windows-portable.ps1` 将 EXE 和 Schema 单独复制到临时目录，以系统 PATH 验证启动，再执行 `smoke`、`unit`、`integration`。每类生成日志和 JUnit，一类测试失败后继续执行其余类别。
 5. 编译成功时上传程序，失败时上传配置、测试和依赖构建日志。
 
 ## Linux
