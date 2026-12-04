@@ -16,7 +16,7 @@ encode_query(const DnsQuestion& question, std::uint16_t transaction_id,
     if (!encoded_name) {
         return std::unexpected(encoded_name.error());
     }
-    if (question.type != 1 && question.type != 2 && question.type != 6 && question.type != 28) {
+    if (question.type != 1 && question.type != 2 && question.type != 6 && question.type != 15 && question.type != 16 && question.type != 28) {
         return std::unexpected(DnsEncodeError{
             DnsEncodeErrorCode::UnsupportedQueryType, 0});
     }

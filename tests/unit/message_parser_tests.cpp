@@ -426,4 +426,63 @@ TEST_CASE("NS 与 SOA 解析及边界", "[message_parser][trace][bounds]") {
 }
 
 
+TEST_CASE("MX 和 TXT 解析保留名称优先级分段与边界", "[message_parser][mx][txt]") {
+    SECTION("压缩 MX 和 Null MX") {
+        auto packet = header({1, 2, 0, 0});
+        const auto encoded = encode_name(DnsName{{"example", "com"}});
+        REQUIRE(encoded);
+        append_question(packet, encoded->bytes, 15, 1);
+        const Packet compressed{std::byte{0}, std::byte{10}, std::byte{0xc0}, std::byte{12}};
+        const Packet null_mx{std::byte{0}, std::byte{0}, std::byte{0}};
+        append_record(packet, 15, 1, compressed);
+        append_record(packet, 15, 1, null_mx);
+        const auto result = parse_message(packet);
+        REQUIRE(result);
+        const auto& mx = std::get<MxData>(result->answers[0].rdata);
+        CHECK(mx.preference == 10);
+        CHECK(mx.exchange.labels == std::vector<std::string>{"example", "com"});
+        CHECK(result->answers[0].wire_rdata == compressed);
+        CHECK(std::get<MxData>(result->answers[1].rdata).exchange.labels.empty());
+    }
+    SECTION("TXT 二进制空分段最大分段和不同记录不合并") {
+        auto packet = header({0, 2, 0, 0});
+        Packet data{std::byte{0}, std::byte{3}, std::byte{0}, std::byte{255}, std::byte{'"'}, std::byte{255}};
+        data.insert(data.end(), 255, std::byte{'a'});
+        append_record(packet, 16, 1, data);
+        append_record(packet, 16, 1, Packet{std::byte{1}, std::byte{'b'}});
+        const auto result = parse_message(packet);
+        REQUIRE(result);
+        const auto& strings = std::get<TxtData>(result->answers[0].rdata).strings;
+        REQUIRE(strings.size() == 3);
+        CHECK(strings[0].empty());
+        CHECK(strings[1] == std::string("\0\xff\"", 3));
+        CHECK(strings[2] == std::string(255, 'a'));
+        CHECK(std::get<TxtData>(result->answers[1].rdata).strings == std::vector<std::string>{"b"});
+        CHECK(result->answers[0].wire_rdata == data);
+    }
+    SECTION("长度不足越界和多余字节均拒绝") {
+        struct Sample { std::uint16_t type; Packet data; DnsParseErrorCode code; std::size_t offset; };
+        for (const auto& sample : {
+            Sample{15, {std::byte{0}, std::byte{10}}, DnsParseErrorCode::InvalidRdataLength, 21},
+            Sample{15, {std::byte{0}, std::byte{10}, std::byte{0}, std::byte{0}}, DnsParseErrorCode::RdataLengthMismatch, 25},
+            Sample{16, {}, DnsParseErrorCode::InvalidRdataLength, 21},
+            Sample{16, {std::byte{2}, std::byte{'a'}}, DnsParseErrorCode::RdataLengthMismatch, 23},
+            Sample{16, {std::byte{1}, std::byte{'a'}, std::byte{2}, std::byte{'b'}}, DnsParseErrorCode::RdataLengthMismatch, 25}}) {
+            auto packet = header({0, 2, 0, 0});
+            append_record(packet, sample.type, 1, sample.data);
+            append_record(packet, 65000, 1, {});
+            check_error(packet, sample.code, sample.offset);
+        }
+    }
+    SECTION("非 IN MX 和 TXT 仍保留不透明数据") {
+        for (const auto type : {std::uint16_t{15}, std::uint16_t{16}}) {
+            auto packet = header({0, 1, 0, 0});
+            append_record(packet, type, 3, {});
+            const auto result = parse_message(packet);
+            REQUIRE(result);
+            CHECK(std::holds_alternative<OpaqueData>(result->answers[0].rdata));
+        }
+    }
+}
+
 } // 命名空间

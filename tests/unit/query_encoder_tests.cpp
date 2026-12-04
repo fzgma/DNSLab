@@ -43,8 +43,8 @@ TEST_CASE("查询编码报文字段与非递归类型", "[query_encoder][trace]"
         REQUIRE(result.has_value());
         check_bytes(*result, example_a_query());
     }
-    SECTION("A 和 AAAA 查询遵守两种递归标志状态") {
-        for (const auto type : {std::uint16_t{1}, std::uint16_t{28}}) {
+    SECTION("A、AAAA、MX 和 TXT 查询遵守两种递归标志状态") {
+        for (const auto type : {std::uint16_t{1}, std::uint16_t{28}, std::uint16_t{15}, std::uint16_t{16}}) {
             for (const bool recursion_desired : {false, true}) {
                 CAPTURE(type, recursion_desired);
                 const DnsQuestion question{DnsName{{"example", "com"}}, type, 1};
@@ -53,7 +53,7 @@ TEST_CASE("查询编码报文字段与非递归类型", "[query_encoder][trace]"
 
                 auto expected = example_a_query();
                 expected[2] = recursion_desired ? std::byte{0x01} : std::byte{0x00};
-                expected[26] = type == 1 ? std::byte{0x01} : std::byte{0x1C};
+                expected[26] = static_cast<std::byte>(type);
                 check_bytes(*result, expected);
             }
         }
@@ -201,7 +201,7 @@ TEST_CASE("查询编码错误优先级与类别限制", "[query_encoder][bounds]
         }
     }
     SECTION("查询编码仅接受 IN 类别") {
-        for (const auto type : {std::uint16_t{1}, std::uint16_t{28}}) {
+        for (const auto type : {std::uint16_t{1}, std::uint16_t{28}, std::uint16_t{15}, std::uint16_t{16}}) {
             for (const auto qclass : {std::uint16_t{0}, std::uint16_t{3},
                                       std::uint16_t{255}, std::uint16_t{65535}}) {
                 CAPTURE(type, qclass);

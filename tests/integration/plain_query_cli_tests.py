@@ -297,7 +297,7 @@ def plain_invalid_inputs_do_not_use_the_network():
     with bind_socket(socket.SOCK_STREAM) as tcp:
         tcp.listen(1)
         with bind_socket(socket.SOCK_DGRAM, tcp.getsockname()[1]) as udp:
-            for options in (("--type", "MX"), ("--type", "A", "-t", "A")):
+            for options in (("--type", "SRV"), ("--type", "A", "-t", "A")):
                 result = invoke(endpoint(tcp), *options, expected_code=2)
                 require("参数错误:" in result.stderr, result.stderr)
             readable, _, _ = select.select([udp, tcp], [], [], 0.05)

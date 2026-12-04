@@ -70,6 +70,26 @@ def tcp_server():
 
 
 @case
+def diagnose_mx_txt_groups():
+    """MX 忽略交换机名称大小写，TXT 的分段差异进入不同答案组。"""
+    for kind, code, values, groups in (
+        ("MX", 15, (b"\x00\x0a\x04mail\xc0\x0c", b"\x00\x0a\x04MAIL\xc0\x0c"), 1),
+        ("TXT", 16, (b"\x03one\x03two", b"\x06onetwo"), 2),
+    ):
+        def reply(data):
+            """为当前目标生成独立 TXT/MX 回答并核对问题类型。"""
+            def answer(query):
+                """保留当前 RDATA，生成匹配事务的 DNS 响应。"""
+                plain.check_request(query, code)
+                return plain.response(query, answers=[plain.record(b"\xc0\x0c", code, data)])
+            return answer
+        with tempfile.TemporaryDirectory() as directory, reports.udp_server(reply(values[0])) as first, reports.udp_server(reply(values[1])) as second:
+            _, document = invoke(Path(directory), [target("first", "udp", first), target("second", "udp", second)], extra=["-t", kind])
+            require(document["query"]["type"] == code, "诊断类型未保留")
+            require(len(document["diagnosis"]["groups"]) == groups, "MX/TXT 分组语义有误")
+
+
+@case
 def diagnose_mixed_transports_and_schema():
     """四种传输组成同一答案组，并保存各自的查询尝试。"""
     with tempfile.TemporaryDirectory(prefix="dnslab-诊断-") as directory, encrypted.crl_server(), \

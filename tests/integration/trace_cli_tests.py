@@ -74,7 +74,7 @@ def parse_question(query):
         labels.append(query[position + 1:position + 1 + size].decode("ascii"))
         position += size + 1
     kind, cls = struct.unpack("!HH", query[position + 1:])
-    require(cls == 1 and kind in (1, 28), "内部地址问题类型或类别错误")
+    require(cls == 1 and kind in (1, 28, 15, 16), "内部地址问题类型或类别错误")
     return ".".join(labels), kind
 
 
@@ -180,6 +180,26 @@ def invoke(lab, directory, *, qname="www.example.com", kind="A", extra=(), expec
         require(trace["final_step"] is None or 0 <= trace["final_step"] < len(trace["steps"]), "终点索引越界")
         return result, document
     return result, None
+
+
+@case
+def trace_mx_txt_answers():
+    """验证 MX/TXT 委派追踪、最终类型显示及既有报告契约。"""
+    for kind, code in (("MX", 15), ("TXT", 16)):
+        data = struct.pack("!H", 10) + wire("mail.example.com") if code == 15 else b"\x03one\x03two"
+
+        def handler(host, qname, requested, query, transport):
+            """根和 TLD 返回委派，权威返回与请求类型一致的答案。"""
+            if not host.endswith(".3"):
+                return chain(host, qname, requested, query, transport)
+            return packet(query, answers=[rr(qname, code, data)], aa=True)
+
+        with tempfile.TemporaryDirectory() as directory, Lab(handler) as lab:
+            output, document = invoke(lab, directory, kind=kind)
+            require(f"www.example.com. {kind}：" in output.stdout, output.stdout)
+            require(document["trace"]["status"] == "answer", document)
+            answer = document["results"][-1]["answers"][0]
+            require(answer["type"] == code and answer["value"]["hex"] == data.hex(), answer)
 
 
 @case

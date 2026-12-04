@@ -4,7 +4,7 @@
 
 ## 支持范围
 
-DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较响应、诊断解析差异并追踪委派链。当前支持 A/AAAA、UDP/TCP、DoH/DoT、`compare`、`diagnose`、`trace` 和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较、诊断和追踪功能使用当前源码构建。
+DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较响应、诊断解析差异并追踪委派链。当前支持 A/AAAA/MX/TXT、UDP/TCP、DoH/DoT、`compare`、`diagnose`、`trace` 和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较、诊断和追踪功能使用当前源码构建。
 
 ## 命令与选项
 
@@ -21,7 +21,7 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 | --- | --- |
 | `--server` / `-s` | 自动识别：IP 为普通 DNS（53），域名/HTTPS 为 DoH（443），均支持端口 |
 | `--dot` | 主机名或 IP 端点，默认端口 853 |
-| `--type` / `-t` | A、AAAA，默认 A，值忽略大小写 |
+| `--type` / `-t` | A、AAAA、MX、TXT，默认 A，值忽略大小写 |
 | `--transport` / `-T` | `auto`、`udp`、`tcp`，默认 `auto`，仅普通 DNS 可用 |
 | `--timeout-ms` | 每台服务器 100–30000 ms，默认 1500 ms |
 | `--ca-file` | DoH/DoT 的 PEM CA 文件 |
@@ -50,7 +50,7 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 | 输入 | 规则 |
 | --- | --- |
 | 查询名称 | 接受根名 `.`、ASCII 域名和一个可选尾点，保留大小写。标签 1–63 字节，总编码不超过 255 字节 |
-| 标签字符 | 字母、数字及内部连字符。拒绝空标签、首尾连字符、纯数字与点组成的名称、Unicode、空白、下划线及 URL |
+| 标签字符 | 字母、数字及内部连字符。非 TXT 查询拒绝下划线；TXT 查询额外接受下划线；拒绝空标签、首尾连字符、纯数字与点组成的名称、Unicode、空白及 URL |
 | 普通端点 | IPv4、`IPv4:port`、裸 IPv6、`[IPv6]:port`，显式 IP，拒绝主机名、无端口方括号和区域标识 |
 | DoH | 缺协议时补 `https://`，路径为空或仅 `/` 时补 `/dns-query`；保留已有具体路径和查询参数，拒绝非 HTTPS、凭据、片段、反斜线及错误的百分号转义 |
 | DoT | 主机名、IPv4/IPv6 及可选端口，接受无端口 `[IPv6]`，拒绝 URL、路径和区域标识 |
@@ -60,6 +60,18 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 IPv4 必须四段十进制，地址段拒绝多位前导零。裸 IPv6 整体作为地址，重复端点按地址族、字节与端口判断，IPv4 与 IPv4 映射 IPv6 分开处理。同一 IP 的不同端口可比较。
 
 加密主机名转小写并去尾点，拒绝 `127.1`、`2130706433`、`0x7f000001` 等含糊地址。输入不自动去空白、转换 IDN 或提取 URL 主机，Punycode 可直接使用。全局参数检查通过后才发起查询。
+
+## MX 与 TXT
+
+```text
+.\dnslab query example.com -t MX -s 223.5.5.5
+.\dnslab query _test.example.com -t TXT -s dns.alidns.com
+.\dnslab trace example.com -t MX
+```
+
+MX 显示优先级和交换机名称，例如 `10 mail.example.com.`，支持压缩名称与 `0 .` 的 Null MX 表示。TXT 按同一条记录中的字符串分段加引号显示；空分段保留，控制字节与非 ASCII 字节用三位十进制转义，双引号和反斜线加反斜线转义。不同 TXT 记录不合并。
+
+MX 比较忽略交换机名称的 ASCII 大小写，保留优先级差异；TXT 比较区分字节大小写和分段边界，TTL 仍独立比较。query、compare、diagnose、trace 均支持新增类型。JSON 报告版本与记录表示保持不变，Schema 仅扩展允许的查询类型；MX/TXT 记录以 `rdata_kind=opaque` 保存完整 RDATA 长度和十六进制字节，包括压缩名称指针及 TXT 长度字节。
 
 ## 查询与比较行为
 
@@ -112,7 +124,7 @@ NXDOMAIN、SERVFAIL、REFUSED 等有效 DNS 响应返回 `0`。比较全部取�
 .\dnslab diagnose example.com --profile examples/resolvers.json -t AAAA --timeout-ms 2000 -o diagnosis.json
 ```
 
-`diagnose` 接受名称、必填 `--profile`、`-t/--type A|AAAA`、`--timeout-ms`、`-o/--output`、`-f/--force`。传输与 CA 设置由每个目标单独提供。示例配置：
+`diagnose` 接受名称、必填 `--profile`、`-t/--type A|AAAA|MX|TXT`、`--timeout-ms`、`-o/--output`、`-f/--force`。传输与 CA 设置由每个目标单独提供。示例配置：
 
 ```json
 {
@@ -150,7 +162,7 @@ ID 为 1–64 字节 ASCII 字母、数字、点、下划线或连字符。`tran
 .\dnslab trace www.example.test --root 127.0.0.1:1053 --authority-port 1053
 ```
 
-`trace` 接受 A/AAAA，使用普通 UDP，收到有效匹配的截断响应后回退 TCP；全部请求关闭 RD。默认从内置 13 组根服务器 IPv4/IPv6 提示开始，地址族交错排列，不使用系统 DNS 或递归服务器查 NS 地址。`--root` 可重复指定最多 26 个不同 IP 端点，替代全部内置提示，适合私有根和本地实验。此模式逐跳查询完整目标名称，不做 QNAME 最小化。
+`trace` 接受 A/AAAA/MX/TXT，使用普通 UDP，收到有效匹配的截断响应后回退 TCP；全部请求关闭 RD。默认从内置 13 组根服务器 IPv4/IPv6 提示开始，地址族交错排列，不使用系统 DNS 或递归服务器查 NS 地址。`--root` 可重复指定最多 26 个不同 IP 端点，替代全部内置提示，适合私有根和本地实验。此模式逐跳查询完整目标名称，不做 QNAME 最小化。
 
 | 选项 | 默认值与含义 |
 | --- | --- |
@@ -169,7 +181,7 @@ ID 为 1–64 字节 ASCII 字母、数字、点、下划线或连字符。`tran
 
 默认每次查询一行，展示当前区域、服务器、耗时、下一委派或别名目标，保留失败原因和 UDP→TCP 回退；子问题变化时显示查询名称，末尾仅列最终问题的答案。使用 `-v/--verbose` 展开每跳完整响应、地址来源、深度、父步骤和全部传输尝试。`-o` 在两种显示模式下都保存完整证据。根提示和显式根尚未由 DNS 委派提供 NS 名称，其名称字段为 `.`。终端步骤从 1 开始，JSON 索引从 0 开始。
 
-报告使用独立自包含 [trace-v1.schema.json](../schemas/trace-v1.schema.json)，保留全部事务的 `results` 与同序 `trace.steps`、额外分支事件、终点状态/名称/索引及实际根与限制。NS/SOA 在追踪报告中结构化输出。原 query/compare/diagnose 版本一报告继续以原始不透明 RDATA 表示 NS/SOA，以保持既有 Schema 契约。
+报告使用独立自包含 [trace-v1.schema.json](../schemas/trace-v1.schema.json)，保留全部事务的 `results` 与同序 `trace.steps`、额外分支事件、终点状态/名称/索引及实际根与限制。NS/SOA 在追踪报告中结构化输出；MX/TXT 保存原始 RDATA。原 query/compare/diagnose 版本一报告继续以原始不透明 RDATA 表示 NS/SOA，以保持既有 Schema 契约。
 
 取得权威答案、NXDOMAIN 或 NODATA 返回 `0`，即使之前有失败候选；未完成、循环或达到限制返回 `1`，参数错误返回 `2`，内部错误或报告失败优先返回 `3`。中间失败不会被删除。
 
@@ -177,6 +189,6 @@ ID 为 1–64 字节 ASCII 字母、数字、点、下划线或连字符。`tran
 
 ## 功能边界
 
-当前直接查询类型为 A/AAAA，混合加密目标比较由 `diagnose` 提供；`trace` 支持委派与 CNAME 追踪，普通 `query` 不主动追踪 CNAME。DNSSEC 验证和 IDN 转换尚未提供。更多类型、多轮采样、历史报告、批量输入和并发属于长期候选。
+当前直接查询类型为 A/AAAA/MX/TXT，普通 DNS 与 DoH 比较由 `compare` 提供，含 DoT 的混合诊断由 `diagnose` 提供；`trace` 支持委派与 CNAME 追踪，普通 `query` 不主动追踪 CNAME。DNSSEC 验证和 IDN 转换尚未提供。更多类型、多轮采样、历史报告、批量输入和并发属于长期候选。
 
 查询发送给用户指定的服务器，工具不收集遥测。系统 DNS/Hosts/路由修改、自动发现服务器、扫描、递归解析器和公共 DNS 排名不在项目范围内。

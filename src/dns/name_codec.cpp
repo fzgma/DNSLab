@@ -28,7 +28,7 @@ constexpr unsigned char fold_ascii(unsigned char value) noexcept {
 
 /// 按标签校验查询名称，并保留原输入的字母大小写。
 std::expected<DnsName, NameInputError>
-parse_ascii_name(std::string_view input) {
+parse_ascii_name(std::string_view input, bool allow_underscore) {
     if (input.empty()) {
         return std::unexpected(NameInputError{NameInputErrorCode::EmptyName, 0});
     }
@@ -61,7 +61,7 @@ parse_ascii_name(std::string_view input) {
                     return std::unexpected(NameInputError{
                         NameInputErrorCode::HyphenAtBoundary, label_start + index});
                 }
-            } else if (!is_ascii_alphanumeric(value)) {
+            } else if (!is_ascii_alphanumeric(value) && !(allow_underscore && value == '_')) {
                 return std::unexpected(NameInputError{
                     NameInputErrorCode::InvalidCharacter, label_start + index});
             }

@@ -7,6 +7,7 @@
 #include "cli/diagnose.hpp"
 #include "cli/trace.hpp"
 #include "dns/name_codec.hpp"
+#include "dns/query_type.hpp"
 #include "net/deadline.hpp"
 #include "net/encrypted_transport.hpp"
 #include "net/endpoint.hpp"
@@ -249,7 +250,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     auto* dot_option = single_value(query->add_option(
         "--dot", dot_text, "DoT 服务器的主机名或 IP，默认端口为 853"))->type_name("主机[:端口]");
     single_value(query->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
-        ->type_name("A|AAAA")->default_str("A");
+        ->type_name("A|AAAA|MX|TXT")->default_str("A");
     auto* transport_option = single_value(query->add_option(
         "-T,--transport", transport_text, "仅用于 IP 目标：auto 允许 UDP 截断后回退 TCP"))
         ->type_name("auto|udp|tcp")->default_str("auto");
@@ -276,7 +277,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
         ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)
         ->type_name("地址");
     single_value(compare->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
-        ->type_name("A|AAAA")->default_str("A");
+        ->type_name("A|AAAA|MX|TXT")->default_str("A");
     auto* compare_transport_option = single_value(compare->add_option("-T,--transport", transport_text, "仅影响 IP 目标，DoH 始终使用 HTTPS"))
         ->type_name("auto|udp|tcp")->default_str("auto");
     single_value(compare->add_option("--timeout-ms", timeout_text, "每台服务器独立的查询总预算，单位为毫秒"))
@@ -296,7 +297,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     single_value(diagnose->add_option("--profile", profile_path, "读取待比较服务器列表，格式见下方示例"))
         ->type_name("文件")->required();
     single_value(diagnose->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
-        ->type_name("A|AAAA")->default_str("A");
+        ->type_name("A|AAAA|MX|TXT")->default_str("A");
     single_value(diagnose->add_option("--timeout-ms", timeout_text, "每目标独立的查询总预算，单位为毫秒"))
         ->type_name("100..30000")->default_str("1500");
     auto* diagnose_output = single_value(diagnose->add_option(
@@ -332,7 +333,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     trace->add_flag("-v,--verbose", trace_inputs.verbose, "显示每跳完整响应、尝试记录及地址来源");
     trace->footer("默认每跳一行并显示最终答案；使用 --verbose 展开过程，-o trace.json 保存完整证据。");
     single_value(trace->add_option("名称", name, "DNS 域名；根名称使用 '.'"))->type_name("域名")->required();
-    single_value(trace->add_option("-t,--type", type_text, "追踪的记录类型"))->type_name("A|AAAA")->default_str("A");
+    single_value(trace->add_option("-t,--type", type_text, "追踪的记录类型"))->type_name("A|AAAA|MX|TXT")->default_str("A");
     trace->add_option("--root", trace_inputs.roots, "起始根 IP 端点，可重复；默认使用内置根提示")
         ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)->type_name("地址");
     single_value(trace->add_option("--timeout-ms", timeout_text, "每次 DNS 事务预算，UDP/TCP 共用"))
@@ -389,9 +390,8 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     }
 
     type_text = ascii_upper(std::move(type_text));
-    if (type_text != "A" && type_text != "AAAA") {
-        return argument_error("--type 只能为 A 或 AAAA。");
-    }
+    const auto query_type = dns::parse_query_type(type_text);
+    if (!query_type) { return argument_error("--type 只能为 A、AAAA、MX 或 TXT。"); }
     app::TransportMode mode;
     if (transport_text == "auto") {
         mode = app::TransportMode::Auto;
@@ -406,13 +406,13 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     if (!budget) {
         return argument_error("--timeout-ms 只能包含十进制数字，取值范围为 100–30000。");
     }
-    auto parsed_name = dns::parse_ascii_name(name);
+    auto parsed_name = dns::parse_ascii_name(name, *query_type == 16);
     if (!parsed_name) {
         return argument_error(std::format("DNS 查询名称无效，字节偏移为 {}。",
                                            parsed_name.error().offset));
     }
     const dns::DnsQuestion question{
-        std::move(*parsed_name), static_cast<std::uint16_t>(type_text == "A" ? 1 : 28), 1};
+        std::move(*parsed_name), *query_type, 1};
     report::Context report_context{std::string{version}, compare->parsed() ? "compare" : "query",
         question, transport_text, *budget, ca_file};
 

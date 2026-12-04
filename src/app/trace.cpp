@@ -1,4 +1,5 @@
 #include "app/trace.hpp"
+#include "dns/query_type.hpp"
 
 #include "dns/name_codec.hpp"
 #include "dns/wire_codec.hpp"
@@ -305,8 +306,8 @@ std::vector<net::Endpoint> root_hints() {
 /// 验证问题、全部起始端点和限制后，执行有界的非递归状态机。
 std::expected<TraceResult, std::string>
 trace(const dns::DnsQuestion& question, const TraceOptions& options, TraceQuery query) {
-    if ((question.type != 1 && question.type != 28) || !dns::encode_query(question, 0, false)) {
-        return std::unexpected("trace 只接受有效的 IN A/AAAA 问题。");
+    if (!dns::parse_query_type(dns::query_type_name(question.type)) || !dns::encode_query(question, 0, false)) {
+        return std::unexpected("trace 只接受有效的 IN A/AAAA/MX/TXT 问题。");
     }
     if (options.query_timeout < std::chrono::milliseconds{100} || options.query_timeout > std::chrono::milliseconds{30000} ||
         options.total_timeout < std::chrono::milliseconds{100} || options.total_timeout > std::chrono::milliseconds{30000} ||

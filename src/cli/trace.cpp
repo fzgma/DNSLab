@@ -1,3 +1,4 @@
+#include "dns/query_type.hpp"
 #include "cli/trace.hpp"
 
 #include "cli/output.hpp"
@@ -93,7 +94,7 @@ void print_compact_trace(const app::TraceResult& result, const dns::DnsQuestion&
     for (std::size_t index = 0; index < result.steps.size(); ++index) {
         const auto& step = result.steps[index];
         if (step.question.type != current.type || !dns::names_equal_case_insensitive(step.question.name, current.name)) {
-            std::println("查询: {} {}", dns::format_name(step.question.name), step.question.type == 1 ? "A" : "AAAA");
+            std::println("查询: {} {}", dns::format_name(step.question.name), dns::query_type_name(step.question.type));
             current = step.question;
         }
         std::print("{:>3}  {} @ {}", index + 1, dns::format_name(step.zone), net::format_endpoint(step.server.endpoint));
@@ -151,7 +152,7 @@ int run_trace(report::Context context, const TraceInputs& inputs,
     const auto result = app::trace(context.question, options);
     if (!result) { std::println(stderr, "参数错误: {}", result.error()); return 2; }
     std::println("追踪 {} {}：{}（{} 次查询，{:.1f} ms）", dns::format_name(context.question.name),
-        context.question.type == 1 ? "A" : "AAAA", description(result->status), result->steps.size(),
+        dns::query_type_name(context.question.type), description(result->status), result->steps.size(),
         std::chrono::duration<double, std::milli>(result->elapsed).count());
     if (inputs.verbose) {
         for (std::size_t index = 0; index < result->steps.size(); ++index) {

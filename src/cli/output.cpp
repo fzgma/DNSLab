@@ -228,6 +228,19 @@ void print_rdata(std::FILE* output, const dns::RData& rdata) {
             std::print(output, "{}", endpoint.substr(1, endpoint.find(']') - 1));
         } else if constexpr (std::is_same_v<T, dns::NameData>) {
             std::print(output, "{}", dns::format_name(data.name));
+        } else if constexpr (std::is_same_v<T, dns::MxData>) {
+            std::print(output, "{} {}", data.preference, dns::format_name(data.exchange));
+        } else if constexpr (std::is_same_v<T, dns::TxtData>) {
+            for (std::size_t index = 0; index < data.strings.size(); ++index) {
+                std::print(output, "{}\"", index == 0 ? "" : " ");
+                for (const char character : data.strings[index]) {
+                    const auto byte = static_cast<unsigned char>(character);
+                    if (byte == '"' || byte == '\\') { std::print(output, "\\{}", character); }
+                    else if (byte >= 32 && byte <= 126) { std::print(output, "{}", character); }
+                    else { std::print(output, "\\{:03}", byte); }
+                }
+                std::print(output, "\"");
+            }
         } else if constexpr (std::is_same_v<T, dns::SoaData>) {
             std::print(output, "{} {} {} {} {} {} {}", dns::format_name(data.primary),
                 dns::format_name(data.mailbox), data.serial, data.refresh, data.retry, data.expire, data.minimum);

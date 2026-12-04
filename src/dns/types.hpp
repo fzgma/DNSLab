@@ -107,7 +107,17 @@ struct SoaData {
     std::uint32_t minimum{};
 };
 
-using RData = std::variant<AData, AaaaData, NameData, OpaqueData, SoaData>;
+struct MxData {
+    std::uint16_t preference{};
+    DnsName exchange;
+};
+
+struct TxtData {
+    // 每段保留原始字节；同一条记录的分段不与其他 TXT 记录合并。
+    std::vector<std::string> strings;
+};
+
+using RData = std::variant<AData, AaaaData, NameData, OpaqueData, SoaData, MxData, TxtData>;
 
 struct ResourceRecord {
     DnsName owner;
@@ -115,7 +125,7 @@ struct ResourceRecord {
     std::uint16_t rr_class{};
     std::uint32_t ttl{};
     RData rdata;
-    // NS/SOA 的原始 RDATA 供旧版报告契约保留原先的不透明表示。
+    // NS/SOA/MX/TXT 的原始 RDATA 供既有报告契约保留不透明表示。
     Packet wire_rdata{};
 };
 

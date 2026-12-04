@@ -101,6 +101,32 @@ parse_record(std::span<const std::byte> packet, std::size_t& cursor) {
         AaaaData address{};
         std::copy(bytes.begin(), bytes.end(), address.address.begin());
         rdata = address;
+    } else if (*type == 15 && *rr_class == 1) {
+        // MX 至少包含两字节优先级和一个根标签，交换机名称可使用压缩。
+        if (*rdlength < 3) {
+            return std::unexpected(DnsParseError{DnsParseErrorCode::InvalidRdataLength, rdlength_offset});
+        }
+        auto exchange = decode_name(packet, rdata_start + 2);
+        if (!exchange) { return std::unexpected(exchange.error()); }
+        if (exchange->consumed != static_cast<std::size_t>(*rdlength - 2)) {
+            return std::unexpected(DnsParseError{DnsParseErrorCode::RdataLengthMismatch, rdata_start + 2});
+        }
+        rdata = MxData{*read_u16_be(packet, rdata_start), std::move(exchange->name)};
+    } else if (*type == 16 && *rr_class == 1) {
+        if (bytes.empty()) {
+            return std::unexpected(DnsParseError{DnsParseErrorCode::InvalidRdataLength, rdlength_offset});
+        }
+        TxtData text;
+        std::size_t position = 0;
+        while (position < bytes.size()) {
+            const auto length = std::to_integer<std::size_t>(bytes[position++]);
+            if (length > bytes.size() - position) {
+                return std::unexpected(DnsParseError{DnsParseErrorCode::RdataLengthMismatch, rdata_start + position - 1});
+            }
+            text.strings.emplace_back(reinterpret_cast<const char*>(bytes.data() + position), length);
+            position += length;
+        }
+        rdata = std::move(text);
     } else if (*type == 5 || *type == 2) {
         // CNAME/NS 可跨字段引用名称，但原路径消费长度必须与 RDLENGTH 完全相同。
         auto name = decode_name(packet, rdata_start);
@@ -145,7 +171,7 @@ parse_record(std::span<const std::byte> packet, std::size_t& cursor) {
 
     cursor += *rdlength;
     return ResourceRecord{std::move(owner->name), *type, *rr_class, *ttl,
-                          std::move(rdata), (*type == 2 || *type == 6) ? Packet(bytes.begin(), bytes.end()) : Packet{}};
+                          std::move(rdata), (*type == 2 || *type == 6 || *type == 15 || *type == 16) ? Packet(bytes.begin(), bytes.end()) : Packet{}};
 }
 
 /// 逐条读取指定记录区，只有新条目恰好缺失于报文末尾时报告计数不符。

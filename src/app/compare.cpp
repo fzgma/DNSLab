@@ -51,6 +51,15 @@ RecordKey record_key(const dns::ResourceRecord& record) {
         key.bytes.assign(address6->address.begin(), address6->address.end());
     } else if (const auto* target = std::get_if<dns::NameData>(&record.rdata)) {
         key.target = normalized_labels(target->name);
+    } else if (const auto* mx = std::get_if<dns::MxData>(&record.rdata)) {
+        key.target = normalized_labels(mx->exchange);
+        dns::append_u16_be(key.bytes, mx->preference);
+    } else if (const auto* txt = std::get_if<dns::TxtData>(&record.rdata)) {
+        // 分段是 TXT RDATA 的一部分，比较时保留边界和大小写，不跨记录拼接。
+        for (const auto& part : txt->strings) {
+            key.bytes.push_back(static_cast<std::byte>(part.size()));
+            for (const auto byte : part) { key.bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(byte))); }
+        }
     } else if (const auto* soa = std::get_if<dns::SoaData>(&record.rdata)) {
         key.target = normalized_labels(soa->primary);
         key.mailbox = normalized_labels(soa->mailbox);

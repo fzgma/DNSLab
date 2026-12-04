@@ -159,6 +159,46 @@ def report_udp_records_and_schema():
 
 
 @case
+def report_mx_txt_records_and_wire_compatibility():
+    """验证 MX 压缩名称、TXT 分段转义和下划线名称，以及 UDP/TCP 报告契约。"""
+    scenarios = (
+        ("MX", 15, "example.com", b"\x00\x0a\x04mail\xc0\x0c", "MX 10 mail.example.com.", socket.SOCK_DGRAM),
+        ("TXT", 16, "_test.example.com", b'\x03one\x00\x05a"\x00\\\xff', r'TXT "one" "" "a\"\000\\\255"', socket.SOCK_STREAM),
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        for kind, code, name, data, display, transport in scenarios:
+            with plain.bind_socket(transport) as server:
+                if transport == socket.SOCK_STREAM:
+                    server.listen(1)
+
+                def serve(deadline):
+                    """检查真实请求类型和标签，返回带原问题的测试回答。"""
+                    def answer(query):
+                        """按请求类型及完整名称生成回答。"""
+                        expected = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\0"
+                        require(query[12:] == expected + struct.pack("!HH", code, 1), "MX/TXT 请求编码错误")
+                        return plain.response(query, answers=[plain.record(b"\xc0\x0c", code, data)])
+                    if transport == socket.SOCK_STREAM:
+                        with server.accept()[0] as stream:
+                            query = plain.read_frame(stream, deadline)
+                            plain.send_frame(stream, answer(query))
+                    else:
+                        query, sender = server.recvfrom(65535)
+                        server.sendto(answer(query), sender)
+
+                path = Path(directory) / f"{kind}.json"
+                with plain.worker(serve):
+                    result = run(["query", name, "-s", plain.endpoint(server), "-t", kind.lower(),
+                                  "-T", "tcp" if transport == socket.SOCK_STREAM else "udp", "-o", path])
+                require(display in result.stdout, f"MX/TXT 输出有误: {result.stdout}")
+                document = load_report(path)
+                require(document["query"]["type"] == code, "报告查询类型有误")
+                item = document["results"][0]["answers"][0]
+                require(item["rdata_kind"] == "opaque" and item["value"] == {"length": len(data), "hex": data.hex()},
+                        "新增类型没有遵守既有报告契约")
+
+
+@case
 def report_tcp_aaaa():
     """验证显式 TCP 的 IPv6 回答和请求选项。"""
     with tempfile.TemporaryDirectory() as directory, plain.bind_socket(socket.SOCK_STREAM) as server:
@@ -383,7 +423,7 @@ def report_invalid_arguments_without_network():
         cases = [
             [*base, "--force"], [*base, "--force=false"], [*base, "-o", ""], [*base, "--output"],
             [*base, "-o", path, "--output", path],
-            [*base, "-o", path, "-t", "MX"],
+            [*base, "-o", path, "-t", "SRV"],
             ["compare", "example.com", "-s", plain.endpoint(server), "-s", plain.endpoint(server), "-o", path],
             ["compare", "example.com", "-s", plain.endpoint(server), "-s", "127.0.0.2", "--force"],
         ]

@@ -152,8 +152,8 @@ Json records_json(std::span<const dns::ResourceRecord> records, bool structured 
     for (const auto& record : records) {
         Json item{{"name", dns::format_name(record.owner)}, {"type", record.type},
                   {"class", record.rr_class}, {"ttl", record.ttl}};
-        // 旧版查询/诊断报告继续按原契约保存 NS/SOA 原始字节；追踪才使用结构化值。
-        if (!structured && (record.type == 2 || record.type == 6)) {
+        // MX/TXT 及非追踪报告中的 NS/SOA 保留原始字节，维持既有 Schema 契约。
+        if (record.type == 15 || record.type == 16 || (!structured && (record.type == 2 || record.type == 6))) {
             std::string hex;
             for (const auto byte : record.wire_rdata) {
                 hex += std::format("{:02x}", std::to_integer<unsigned>(byte));

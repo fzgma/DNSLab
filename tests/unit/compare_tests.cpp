@@ -285,7 +285,7 @@ TEST_CASE("比较公开接口预检", "[compare][validation]") {
         CHECK(result.error().encode_error->code == dns::DnsEncodeErrorCode::EmptyLabel);
         CHECK(result.error().encode_error->label_index == 2);
         invalid = question();
-        invalid.type = 15;
+        invalid.type = 33;
         result = app::compare_servers(invalid, servers);
         REQUIRE_FALSE(result.has_value());
         REQUIRE(result.error().encode_error.has_value());
@@ -299,5 +299,26 @@ TEST_CASE("比较公开接口预检", "[compare][validation]") {
     }
 }
 
+
+TEST_CASE("MX 比较优先级和规范名称，TXT 保留大小写与分段", "[compare][mx][txt]") {
+    auto first = response();
+    first.answers = {{dns::DnsName{{"example", "com"}}, 15, 1, 60,
+        dns::MxData{10, dns::DnsName{{"mail", "example", "com"}}}}};
+    auto second = first;
+    std::get<dns::MxData>(second.answers[0].rdata).exchange.labels[0] = "MAIL";
+    CHECK_FALSE(app::compare_responses(first, second).any());
+    std::get<dns::MxData>(second.answers[0].rdata).preference = 20;
+    CHECK(app::compare_responses(first, second).answers);
+    first.answers = {{dns::DnsName{{"example", "com"}}, 16, 1, 60, dns::TxtData{{"one", "two"}}}};
+    second = first;
+    std::get<dns::TxtData>(second.answers[0].rdata).strings[0] = "ONE";
+    CHECK(app::compare_responses(first, second).answers);
+    std::get<dns::TxtData>(second.answers[0].rdata).strings = {"onetwo"};
+    CHECK(app::compare_responses(first, second).answers);
+    second = first; second.answers[0].ttl = 30;
+    const auto changes = app::compare_records(first.answers, second.answers);
+    CHECK(changes.removed.empty()); CHECK(changes.added.empty());
+    REQUIRE(changes.ttl.size() == 1); CHECK(changes.ttl[0].new_ttl == 30);
+}
 
 } // 匿名命名空间

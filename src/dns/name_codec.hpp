@@ -11,9 +11,9 @@
 
 namespace dnslab::dns {
 
-/// 解析 ASCII 主机名与可选尾点，允许根名，并在语法和长度检查后拒绝纯数字点串。
+/// 解析 ASCII 查询名称与可选尾点，TXT 可显式允许下划线，拒绝纯数字点串。
 [[nodiscard]] std::expected<DnsName, NameInputError>
-parse_ascii_name(std::string_view input);
+parse_ascii_name(std::string_view input, bool allow_underscore = false);
 
 /// 校验标签及报文长度后编码名称，保留标签中的任意原始字节。
 [[nodiscard]] std::expected<EncodedName, DnsEncodeError>

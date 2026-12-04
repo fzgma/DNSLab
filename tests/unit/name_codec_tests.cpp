@@ -51,6 +51,13 @@ void check_decode_error(std::span<const std::byte> packet, std::size_t start,
 }
 
 TEST_CASE("查询名称有效输入与根名", "[name_codec][input][encode][decode][format]") {
+    SECTION("TXT 查询可显式允许服务标签下划线") {
+        const auto result = parse_ascii_name("selector._domainkey.example.com", true);
+        REQUIRE(result);
+        CHECK(result->labels == std::vector<std::string>{"selector", "_domainkey", "example", "com"});
+        CHECK_FALSE(parse_ascii_name("selector._domainkey.example.com"));
+        CHECK_FALSE(parse_ascii_name("_test..example.com", true));
+    }
     SECTION("ASCII 名称输入保留大小写并接受一个尾点") {
         const std::vector<std::string> expected{"ExAmPlE", "COM"};
         for (const auto input : {"ExAmPlE.COM", "ExAmPlE.COM."}) {

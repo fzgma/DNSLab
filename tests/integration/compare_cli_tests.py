@@ -328,7 +328,7 @@ def compare_invalid_arguments_send_nothing():
             ("--unknown",), ("--server", "http://localhost/dns-query"),
             ("--dot", "localhost"), ("--ca-file", "unused.pem"),
             ("--output", ""), ("--force",),
-            ("--type", "MX"), ("--transport", "UDP"), ("--timeout-ms", "99"),
+            ("--type", "SRV"), ("--transport", "UDP"), ("--timeout-ms", "99"),
             ("--type", "A", "-t", "A"), ("-T", "udp", "--transport", "udp"),
             ("--timeout-ms", "100", "--timeout-ms", "100"), ("--server",),
         ):

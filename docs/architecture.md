@@ -35,8 +35,8 @@ CLI 的 `-s` 统一交给 `net::parse_server_endpoint`：完整 IP 端点走普�
 - 输入字符限制见功能说明。报文标签保留任意原始字节，比较仅折叠 ASCII 大小写，显示补尾点并将特殊字节转义为反斜线加三位十进制数字。
 - 压缩指针相对完整报文起点，仅接受向后引用。迭代解码并记录已访问位置，检查循环、越界、保留编码和展开长度。原位置消耗 `consumed` 与展开长度独立计算。
 - Header 为 12 字节，完整消息上限 65535 字节。按问题、回答、权威、附加区顺序解析，逐字段检查长度，拒绝计数不符及尾随字节，分配不依赖未验证的计数。
-- IN A/AAAA 的 RDATA 必须为 4/16 字节。CNAME/NS 从完整报文解码名称，实际消耗必须等于 RDLENGTH。SOA 解码两个名称和五个 32 位字段，原路径严格限制在 RDATA 内；NS/SOA 同时保存原始 RDATA 以兼容旧报告。其他数据保留原始类型、class 和不透明字节。
-- 查询编码支持单个 IN A/AAAA/NS/SOA 问题，命令行仍限制 A/AAAA，QNAME 无压缩，RD 可设置。错误保存稳定代码和相对整包的偏移，输入错误偏移相对原始输入。
+- IN A/AAAA 的 RDATA 必须为 4/16 字节。CNAME/NS 从完整报文解码名称，实际消耗必须等于 RDLENGTH。SOA 解码两个名称和五个 32 位字段，原路径严格限制在 RDATA 内；NS/SOA 同时保存原始 RDATA 以兼容旧报告。IN MX 解码优先级和压缩交换机名称；IN TXT 解码一个或多个长度前缀字符串，保留空分段与任意字节，拒绝越过 RDLENGTH。MX/TXT 同时保存原始 RDATA 供既有报告序列化。其他数据保留原始类型、class 和不透明字节。
+- 查询编码支持单个 IN A/AAAA/MX/TXT/NS/SOA 问题，命令行支持 A/AAAA/MX/TXT；TXT 名称预检额外接受下划线，QNAME 无压缩，RD 可设置。错误保存稳定代码和相对整包的偏移，输入错误偏移相对原始输入。
 
 `DnsMessage` 保存 Header 和四个独立集合，`RData` 使用 A、AAAA、名称、SOA 与不透明数据的 variant。详细类型和错误枚举见 [DNS 源码](../src/dns/)。
 
@@ -82,7 +82,7 @@ Windows Schannel 的同步证书检索可能晚于查询预算返回，返回后
 
 ## 文件保存
 
-query 及仅普通 DNS 的 compare 保留报告版本一；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。diagnose/trace 继续使用各自独立的版本一 Schema。
+query 及仅普通 DNS 的 compare 保留报告版本一；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。diagnose/trace 继续使用各自独立的版本一 Schema。MX/TXT 在终端结构化显示，所有既有报告均保留它们的原始 RDATA，Schema 只扩展用户查询类型枚举，报告版本和记录表示不变。
 
 命令入口记录查询条件和 UTC 开始时间，报告模块复用查询结果及尝试模型生成 JSON，覆盖普通、加密及比较结果。nlohmann_json 负责序列化和转义，Schema 随程序交付。
 
