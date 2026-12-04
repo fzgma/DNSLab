@@ -1,0 +1,1209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dnslab:trace:1",
+  "title": "DNSLab iterative trace report v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "command": {
+      "const": "trace"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "duration_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "query": {
+      "$ref": "#/$defs/question"
+    },
+    "options": {
+      "type": "object",
+      "properties": {
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 30000
+        },
+        "total_timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 30000
+        },
+        "max_queries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "authority_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "roots": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 26,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "recursion_desired": {
+          "const": false
+        },
+        "transport": {
+          "const": "auto"
+        }
+      },
+      "required": [
+        "timeout_ms",
+        "total_timeout_ms",
+        "max_queries",
+        "max_depth",
+        "authority_port",
+        "roots",
+        "recursion_desired",
+        "transport"
+      ],
+      "additionalProperties": false
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/result"
+      },
+      "minItems": 0,
+      "maxItems": 512
+    },
+    "trace": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "answer",
+            "nxdomain",
+            "nodata",
+            "timeout",
+            "query_limit",
+            "depth_limit",
+            "dependency_cycle",
+            "no_usable_address",
+            "no_usable_response",
+            "internal_error"
+          ]
+        },
+        "final_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "final_step": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 511
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "$ref": "#/$defs/question"
+              },
+              "zone": {
+                "type": "string",
+                "minLength": 1
+              },
+              "nameserver": {
+                "type": "string",
+                "minLength": 1
+              },
+              "address_source": {
+                "enum": [
+                  "root_hint",
+                  "custom_root",
+                  "glue",
+                  "ns_resolution"
+                ]
+              },
+              "address_step": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 511
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parent": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 511
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64
+              },
+              "decision": {
+                "enum": [
+                  "query_failed",
+                  "truncated_response",
+                  "dns_error_response",
+                  "nxdomain",
+                  "nodata",
+                  "answer",
+                  "referral",
+                  "invalid_referral",
+                  "invalid_alias",
+                  "cname",
+                  "lame_response"
+                ]
+              }
+            },
+            "required": [
+              "query",
+              "zone",
+              "nameserver",
+              "address_source",
+              "address_step",
+              "parent",
+              "depth",
+              "decision"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 4128,
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "enum": [
+                  "depth_limit",
+                  "dependency_cycle",
+                  "ignored_out_of_bailiwick_glue",
+                  "candidate_limit",
+                  "resolve_nameserver",
+                  "delegation_exhausted",
+                  "follow_cname"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "step": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 511
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "name",
+              "step"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "status",
+        "final_name",
+        "final_step",
+        "steps",
+        "events"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool_version",
+    "command",
+    "started_at",
+    "duration_ms",
+    "query",
+    "options",
+    "results",
+    "trace"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "properties": {
+        "query": {
+          "properties": {
+            "type": {
+              "enum": [
+                1,
+                28
+              ]
+            },
+            "class": {
+              "const": 1
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "question": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "class"
+      ],
+      "additionalProperties": false
+    },
+    "flags": {
+      "type": "object",
+      "properties": {
+        "raw": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "qr": {
+          "const": true
+        },
+        "opcode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "aa": {
+          "type": "boolean"
+        },
+        "tc": {
+          "type": "boolean"
+        },
+        "rd": {
+          "type": "boolean"
+        },
+        "ra": {
+          "type": "boolean"
+        },
+        "ad": {
+          "type": "boolean"
+        },
+        "cd": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "raw",
+        "qr",
+        "opcode",
+        "aa",
+        "tc",
+        "rd",
+        "ra",
+        "ad",
+        "cd"
+      ],
+      "additionalProperties": false
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "rdata_kind": {
+          "enum": [
+            "a",
+            "aaaa",
+            "name",
+            "opaque",
+            "soa"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "hex": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{2})*$",
+                  "maxLength": 131070
+                }
+              },
+              "required": [
+                "length",
+                "hex"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "primary": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mailbox": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "serial": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "refresh": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "retry": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "expire": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "minimum": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              },
+              "required": [
+                "primary",
+                "mailbox",
+                "serial",
+                "refresh",
+                "retry",
+                "expire",
+                "minimum"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "class",
+        "ttl",
+        "rdata_kind",
+        "value"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "enum": [
+                  "opaque",
+                  "soa"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "a"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": 1
+              },
+              "class": {
+                "const": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "aaaa"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": 28
+              },
+              "class": {
+                "const": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "name"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  2,
+                  5
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "soa"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": 6
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "primary": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "mailbox": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "serial": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "refresh": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "expire": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "minimum": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "primary",
+                  "mailbox",
+                  "serial",
+                  "refresh",
+                  "retry",
+                  "expire",
+                  "minimum"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "properties": {
+        "transaction_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "rcode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "flags": {
+          "$ref": "#/$defs/flags"
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/question"
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "authority": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "additional": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        }
+      },
+      "required": [
+        "transaction_id",
+        "rcode",
+        "flags",
+        "questions",
+        "answers",
+        "authority",
+        "additional"
+      ],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_mode",
+            "invalid_timeout",
+            "invalid_endpoint",
+            "encode",
+            "id_generation",
+            "network",
+            "timeout",
+            "invalid_response"
+          ]
+        },
+        "detail": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "network"
+                },
+                "code": {
+                  "enum": [
+                    "system",
+                    "timed_out",
+                    "invalid_argument",
+                    "datagram_truncated",
+                    "incomplete_datagram",
+                    "connection_closed",
+                    "invalid_message_length"
+                  ]
+                },
+                "operation": {
+                  "enum": [
+                    "startup",
+                    "socket_create",
+                    "set_nonblocking",
+                    "bind",
+                    "local_endpoint",
+                    "wait_read",
+                    "wait_write",
+                    "send",
+                    "receive",
+                    "connect"
+                  ]
+                },
+                "system_code": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "operation",
+                "system_code"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "encrypted"
+                },
+                "code": {
+                  "enum": [
+                    "invalid_endpoint",
+                    "invalid_tls_options",
+                    "invalid_message_length",
+                    "backend_unavailable",
+                    "backend",
+                    "certificate_verification",
+                    "timed_out",
+                    "http_status",
+                    "invalid_content_type",
+                    "connection_closed"
+                  ]
+                },
+                "backend_code": {
+                  "type": "integer"
+                },
+                "http_status": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "backend_code",
+                "http_status",
+                "offset"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "dns_encode"
+                },
+                "code": {
+                  "enum": [
+                    "empty_label",
+                    "label_too_long",
+                    "name_too_long",
+                    "unsupported_query_type",
+                    "unsupported_query_class"
+                  ]
+                },
+                "label_index": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "label_index"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "dns_parse"
+                },
+                "code": {
+                  "enum": [
+                    "field_out_of_bounds",
+                    "name_out_of_bounds",
+                    "reserved_label_encoding",
+                    "compression_pointer_truncated",
+                    "compression_pointer_out_of_bounds",
+                    "compression_pointer_not_backward",
+                    "compression_loop",
+                    "expanded_name_too_long",
+                    "packet_too_short",
+                    "packet_too_large",
+                    "section_count_mismatch",
+                    "invalid_rdata_length",
+                    "rdata_length_mismatch",
+                    "trailing_data"
+                  ]
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "offset"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "response_mismatch"
+                },
+                "code": {
+                  "enum": [
+                    "not_response",
+                    "transaction_id",
+                    "opcode",
+                    "question_count",
+                    "question_name",
+                    "question_type",
+                    "question_class"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "attempt": {
+      "type": "object",
+      "properties": {
+        "transport": {
+          "enum": [
+            "udp",
+            "tcp",
+            "doh",
+            "dot"
+          ]
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ignored_messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "response": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/response"
+            }
+          ]
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/error"
+            }
+          ]
+        }
+      },
+      "required": [
+        "transport",
+        "duration_ms",
+        "ignored_messages",
+        "response",
+        "error"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/$defs/response"
+            },
+            "error": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "response": {
+              "type": "null"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "transaction_id": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          ]
+        },
+        "rcode": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          ]
+        },
+        "flags": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/flags"
+            }
+          ]
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/question"
+          }
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "authority": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "additional": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "server": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transport_used": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "udp",
+                "tcp",
+                "doh",
+                "dot"
+              ]
+            }
+          ]
+        },
+        "transport_status": {
+          "enum": [
+            "success",
+            "timeout",
+            "connection_refused",
+            "send_failed",
+            "receive_failed",
+            "invalid_response",
+            "network_error",
+            "tls_error",
+            "internal_error",
+            "invalid_argument"
+          ]
+        },
+        "elapsed_ms": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            }
+          ]
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ignored_messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attempt"
+          }
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/error"
+            }
+          ]
+        }
+      },
+      "required": [
+        "transaction_id",
+        "rcode",
+        "flags",
+        "questions",
+        "answers",
+        "authority",
+        "additional",
+        "server",
+        "transport_used",
+        "transport_status",
+        "elapsed_ms",
+        "duration_ms",
+        "ignored_messages",
+        "attempts",
+        "error"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "transport_status": {
+            "const": "success"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "transaction_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "rcode": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 15
+          },
+          "flags": {
+            "$ref": "#/$defs/flags"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/question"
+            },
+            "minItems": 1,
+            "maxItems": 1
+          },
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/record"
+            }
+          },
+          "authority": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/record"
+            }
+          },
+          "additional": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/record"
+            }
+          },
+          "transport_used": {
+            "enum": [
+              "udp",
+              "tcp",
+              "doh",
+              "dot"
+            ]
+          },
+          "elapsed_ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "error": {
+            "type": "null"
+          },
+          "attempts": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "elapsed_ms": {
+            "type": "null"
+          },
+          "rcode": {
+            "type": "null"
+          },
+          "flags": {
+            "type": "null"
+          },
+          "transaction_id": {
+            "type": "null"
+          },
+          "error": {
+            "$ref": "#/$defs/error"
+          },
+          "questions": {
+            "maxItems": 0
+          },
+          "answers": {
+            "maxItems": 0
+          },
+          "authority": {
+            "maxItems": 0
+          },
+          "additional": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  }
+}

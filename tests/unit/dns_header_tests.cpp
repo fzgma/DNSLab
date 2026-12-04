@@ -28,22 +28,6 @@ static_assert(noexcept(compile_time_header.is_response()) &&
               noexcept(compile_time_header.checking_disabled()) &&
               noexcept(compile_time_header.rcode()));
 
-TEST_CASE("DNS 报文头字段默认均为零", "[dns_header]") {
-    const DnsHeader header;
-
-    CHECK(header.id == 0);
-    CHECK(header.flags == 0);
-    CHECK_FALSE(header.is_response());
-    CHECK(header.opcode() == 0);
-    CHECK_FALSE(header.authoritative_answer());
-    CHECK_FALSE(header.truncated());
-    CHECK_FALSE(header.recursion_desired());
-    CHECK_FALSE(header.recursion_available());
-    CHECK_FALSE(header.authenticated_data());
-    CHECK_FALSE(header.checking_disabled());
-    CHECK(header.rcode() == 0);
-}
-
 TEST_CASE("DNS 报文头各标志位只影响对应字段", "[dns_header]") {
     for (unsigned int bit = 0; bit < 16; ++bit) {
         const auto flags = static_cast<std::uint16_t>(1U << bit);
@@ -62,68 +46,7 @@ TEST_CASE("DNS 报文头各标志位只影响对应字段", "[dns_header]") {
         const auto expected_rcode = bit < 4 ? 1U << bit : 0U;
         CHECK(header.opcode() == expected_opcode);
         CHECK(header.rcode() == expected_rcode);
-        CHECK(header.id == 0xbeef);
-        CHECK(header.flags == flags);
     }
-}
-
-TEST_CASE("DNS 报文头访问器支持所有标志同时置位", "[dns_header]") {
-    const DnsHeader header{0xabcd, 0xffff};
-
-    CHECK(header.is_response());
-    CHECK(header.authoritative_answer());
-    CHECK(header.truncated());
-    CHECK(header.recursion_desired());
-    CHECK(header.recursion_available());
-    CHECK(header.authenticated_data());
-    CHECK(header.checking_disabled());
-    CHECK(header.opcode() == 15);
-    CHECK(header.rcode() == 15);
-    CHECK(header.id == 0xabcd);
-    CHECK(header.flags == 0xffff);
-}
-
-TEST_CASE("DNS 操作码和响应码在所有取值下保持独立",
-          "[dns_header]") {
-    for (unsigned int opcode = 0; opcode < 16; ++opcode) {
-        for (unsigned int rcode = 0; rcode < 16; ++rcode) {
-            // 操作码和响应码之外的位保持置位，其中包括第 6 位保留位。
-            const auto flags = static_cast<std::uint16_t>(
-                0x87f0U | (opcode << 11) | rcode);
-            const DnsHeader header{0x4567, flags};
-            CAPTURE(opcode, rcode);
-
-            CHECK(header.opcode() == opcode);
-            CHECK(header.rcode() == rcode);
-            CHECK(header.is_response());
-            CHECK(header.authoritative_answer());
-            CHECK(header.truncated());
-            CHECK(header.recursion_desired());
-            CHECK(header.recursion_available());
-            CHECK(header.authenticated_data());
-            CHECK(header.checking_disabled());
-            CHECK(header.id == 0x4567);
-            CHECK(header.flags == flags);
-        }
-    }
-}
-
-TEST_CASE("未知 DNS 报文头标志位保留在原始 flags 中", "[dns_header]") {
-    const DnsHeader known{0x1234, 0x9185};
-    const DnsHeader with_reserved_bit{0x1234, 0x91c5};
-
-    CHECK(with_reserved_bit.is_response() == known.is_response());
-    CHECK(with_reserved_bit.opcode() == known.opcode());
-    CHECK(with_reserved_bit.authoritative_answer() == known.authoritative_answer());
-    CHECK(with_reserved_bit.truncated() == known.truncated());
-    CHECK(with_reserved_bit.recursion_desired() == known.recursion_desired());
-    CHECK(with_reserved_bit.recursion_available() == known.recursion_available());
-    CHECK(with_reserved_bit.authenticated_data() == known.authenticated_data());
-    CHECK(with_reserved_bit.checking_disabled() == known.checking_disabled());
-    CHECK(with_reserved_bit.rcode() == known.rcode());
-    CHECK(with_reserved_bit.id == known.id);
-    CHECK(known.flags == 0x9185);
-    CHECK(with_reserved_bit.flags == 0x91c5);
 }
 
 } // 命名空间

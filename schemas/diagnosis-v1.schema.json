@@ -1,0 +1,1015 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dnslab:diagnosis:1",
+  "title": "DNSLab diagnostic report v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "command": {
+      "const": "diagnose"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "duration_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "query": {
+      "$ref": "#/$defs/question"
+    },
+    "options": {
+      "type": "object",
+      "properties": {
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 30000
+        },
+        "transport": {
+          "const": "mixed"
+        },
+        "ca_file": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        }
+      },
+      "required": [
+        "timeout_ms",
+        "transport",
+        "ca_file"
+      ],
+      "additionalProperties": false
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/result"
+      },
+      "minItems": 2,
+      "maxItems": 32
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "server",
+          "transport",
+          "ca_file"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+$",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "server": {
+            "type": "string",
+            "minLength": 1
+          },
+          "transport": {
+            "enum": [
+              "auto",
+              "udp",
+              "tcp",
+              "doh",
+              "dot"
+            ]
+          },
+          "ca_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "diagnosis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valid_responses",
+        "groups",
+        "findings"
+      ],
+      "properties": {
+        "valid_responses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_indices"
+            ],
+            "properties": {
+              "result_indices": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 31
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "result_indices"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "direct_answer",
+                  "no_direct_answer",
+                  "nxdomain",
+                  "dns_error_response",
+                  "truncated_response",
+                  "query_failed",
+                  "rcode_difference",
+                  "answer_difference",
+                  "ttl_difference",
+                  "flags_difference",
+                  "authority_difference",
+                  "additional_difference",
+                  "insufficient_responses"
+                ]
+              },
+              "result_indices": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 31
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool_version",
+    "command",
+    "started_at",
+    "duration_ms",
+    "query",
+    "options",
+    "results",
+    "targets",
+    "diagnosis"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "properties": {
+        "query": {
+          "properties": {
+            "type": {
+              "enum": [
+                1,
+                28
+              ]
+            },
+            "class": {
+              "const": 1
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "question": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "class"
+      ],
+      "additionalProperties": false
+    },
+    "flags": {
+      "type": "object",
+      "properties": {
+        "raw": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "qr": {
+          "const": true
+        },
+        "opcode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "aa": {
+          "type": "boolean"
+        },
+        "tc": {
+          "type": "boolean"
+        },
+        "rd": {
+          "type": "boolean"
+        },
+        "ra": {
+          "type": "boolean"
+        },
+        "ad": {
+          "type": "boolean"
+        },
+        "cd": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "raw",
+        "qr",
+        "opcode",
+        "aa",
+        "tc",
+        "rd",
+        "ra",
+        "ad",
+        "cd"
+      ],
+      "additionalProperties": false
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "rdata_kind": {
+          "enum": [
+            "a",
+            "aaaa",
+            "name",
+            "opaque"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "hex": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{2})*$",
+                  "maxLength": 131070
+                }
+              },
+              "required": [
+                "length",
+                "hex"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "class",
+        "ttl",
+        "rdata_kind",
+        "value"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "opaque"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "a"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": 1
+              },
+              "class": {
+                "const": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "aaaa"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": 28
+              },
+              "class": {
+                "const": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rdata_kind": {
+                "const": "name"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": 5
+              }
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "properties": {
+        "transaction_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "rcode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "flags": {
+          "$ref": "#/$defs/flags"
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/question"
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "authority": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "additional": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        }
+      },
+      "required": [
+        "transaction_id",
+        "rcode",
+        "flags",
+        "questions",
+        "answers",
+        "authority",
+        "additional"
+      ],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_mode",
+            "invalid_timeout",
+            "invalid_endpoint",
+            "encode",
+            "id_generation",
+            "network",
+            "timeout",
+            "invalid_response"
+          ]
+        },
+        "detail": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "network"
+                },
+                "code": {
+                  "enum": [
+                    "system",
+                    "timed_out",
+                    "invalid_argument",
+                    "datagram_truncated",
+                    "incomplete_datagram",
+                    "connection_closed",
+                    "invalid_message_length"
+                  ]
+                },
+                "operation": {
+                  "enum": [
+                    "startup",
+                    "socket_create",
+                    "set_nonblocking",
+                    "bind",
+                    "local_endpoint",
+                    "wait_read",
+                    "wait_write",
+                    "send",
+                    "receive",
+                    "connect"
+                  ]
+                },
+                "system_code": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "operation",
+                "system_code"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "encrypted"
+                },
+                "code": {
+                  "enum": [
+                    "invalid_endpoint",
+                    "invalid_tls_options",
+                    "invalid_message_length",
+                    "backend_unavailable",
+                    "backend",
+                    "certificate_verification",
+                    "timed_out",
+                    "http_status",
+                    "invalid_content_type",
+                    "connection_closed"
+                  ]
+                },
+                "backend_code": {
+                  "type": "integer"
+                },
+                "http_status": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "backend_code",
+                "http_status",
+                "offset"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "dns_encode"
+                },
+                "code": {
+                  "enum": [
+                    "empty_label",
+                    "label_too_long",
+                    "name_too_long",
+                    "unsupported_query_type",
+                    "unsupported_query_class"
+                  ]
+                },
+                "label_index": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "label_index"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "dns_parse"
+                },
+                "code": {
+                  "enum": [
+                    "field_out_of_bounds",
+                    "name_out_of_bounds",
+                    "reserved_label_encoding",
+                    "compression_pointer_truncated",
+                    "compression_pointer_out_of_bounds",
+                    "compression_pointer_not_backward",
+                    "compression_loop",
+                    "expanded_name_too_long",
+                    "packet_too_short",
+                    "packet_too_large",
+                    "section_count_mismatch",
+                    "invalid_rdata_length",
+                    "rdata_length_mismatch",
+                    "trailing_data"
+                  ]
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "code",
+                "offset"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "response_mismatch"
+                },
+                "code": {
+                  "enum": [
+                    "not_response",
+                    "transaction_id",
+                    "opcode",
+                    "question_count",
+                    "question_name",
+                    "question_type",
+                    "question_class"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "attempt": {
+      "type": "object",
+      "properties": {
+        "transport": {
+          "enum": [
+            "udp",
+            "tcp",
+            "doh",
+            "dot"
+          ]
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ignored_messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "response": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/response"
+            }
+          ]
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/error"
+            }
+          ]
+        }
+      },
+      "required": [
+        "transport",
+        "duration_ms",
+        "ignored_messages",
+        "response",
+        "error"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/$defs/response"
+            },
+            "error": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "response": {
+              "type": "null"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "transaction_id": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          ]
+        },
+        "rcode": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          ]
+        },
+        "flags": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/flags"
+            }
+          ]
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/question"
+          }
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "authority": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "additional": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        },
+        "server": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transport_used": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "udp",
+                "tcp",
+                "doh",
+                "dot"
+              ]
+            }
+          ]
+        },
+        "transport_status": {
+          "enum": [
+            "success",
+            "timeout",
+            "connection_refused",
+            "send_failed",
+            "receive_failed",
+            "invalid_response",
+            "network_error",
+            "tls_error",
+            "internal_error",
+            "invalid_argument"
+          ]
+        },
+        "elapsed_ms": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            }
+          ]
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ignored_messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attempt"
+          }
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/error"
+            }
+          ]
+        }
+      },
+      "required": [
+        "transaction_id",
+        "rcode",
+        "flags",
+        "questions",
+        "answers",
+        "authority",
+        "additional",
+        "server",
+        "transport_used",
+        "transport_status",
+        "elapsed_ms",
+        "duration_ms",
+        "ignored_messages",
+        "attempts",
+        "error"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "transport_status": {
+            "const": "success"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "transaction_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "rcode": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 15
+          },
+          "flags": {
+            "$ref": "#/$defs/flags"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/question"
+            },
+            "minItems": 1,
+            "maxItems": 1
+          },
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/record"
+            }
+          },
+          "authority": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/record"
+            }
+          },
+          "additional": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/record"
+            }
+          },
+          "transport_used": {
+            "enum": [
+              "udp",
+              "tcp",
+              "doh",
+              "dot"
+            ]
+          },
+          "elapsed_ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "error": {
+            "type": "null"
+          },
+          "attempts": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "elapsed_ms": {
+            "type": "null"
+          },
+          "rcode": {
+            "type": "null"
+          },
+          "flags": {
+            "type": "null"
+          },
+          "transaction_id": {
+            "type": "null"
+          },
+          "error": {
+            "$ref": "#/$defs/error"
+          },
+          "questions": {
+            "maxItems": 0
+          },
+          "answers": {
+            "maxItems": 0
+          },
+          "authority": {
+            "maxItems": 0
+          },
+          "additional": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  }
+}

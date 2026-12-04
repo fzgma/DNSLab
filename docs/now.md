@@ -1,15 +1,17 @@
 # 当前状态
 
-更新于 2026-11-28。
+更新于 2026-12-04。
 
-- JSON 报告已实现，支持 query、compare、版本化 Schema、覆盖保护、原子保存和失败处理，保留全部服务器结果及回退过程。
-- DoH 缺省补 `https://` 和 `/dns-query`，保留已有具体路径及查询参数；本次 145 项单元测试、21 项相关回归测试通过，根目录 EXE 已更新。
-- 当前开发分支为 `feat/json-report`；此前远端验收版本为 `b2d5f6c`，分支为 `ci/json-report-09cbfd2`。
-- 已完成 C++23 优先项调整：报告构造纳入保存异常边界，普通与加密查询共用收尾逻辑，UDP 适配使用 `expected` 映射，并增加编译能力检查。
-- Windows 已静态链接 curl、c-ares、nghttp2 和 GCC/C++ 运行库。三个 EXE 的系统 DLL 检查、独立目录启动均通过；根目录程序已更新，纯系统 PATH 下公网 DNS 查询成功。
-- 上轮静态链接验收累计 291/296 通过（截止时间用例单独复验通过）；剩余 5 项 IPv6 回环失败，连接错误含 `10013`（访问被拒绝）。TLS 用例需在隔离限制外运行。
-- Windows CI 已加入 PE 导入检查及纯系统 PATH 验收，尚未远端运行。此前 MSVC 产物通过新增 DLL 白名单检查。
-- 此前 JSON 报告版本的本机 296 项测试与全部 CI 已通过；本轮修改尚未运行 CI。见 [CI 结果](https://github.com/fzgma/DNSLab/actions/runs/45952627440)。
-- 报告用法见 [功能说明](cli.md#json-报告)，格式见 [Schema](../schemas/report-v1.schema.json)。使用 `-o report.json` 保存，覆盖时加 `--force`。
+- 第一阶段“解析差异诊断”和第二阶段“委派链追踪”均已实现。
+- `diagnose <name> --profile <file>` 支持普通 DNS、DoH、DoT 混合目标、答案分组与差异证据。帮助包含最小配置与字段规则，示例见 [resolvers.json](../examples/resolvers.json)。
+- `trace <name> -t A|AAAA` 从根开始非递归查询，处理委派、区域内 glue、独立 NS 地址查询、CNAME 和权威否定响应，并限制总耗时、查询次数与深度。默认每跳一行并显示最终答案，`-v/--verbose` 展开完整过程。
+- NS/SOA 已结构化解析；trace 使用独立版本一 Schema，其他报告保留 NS/SOA 原始 RDATA。命令与限制见 [委派链追踪](cli.md#委派链追踪)。
+- `compare` 显示一份成功参照，省略一致响应，仅列响应码、标志、记录增删和 TTL 的差异；保留失败原因，JSON 包含所有目标的完整证据。
+- `query` / `compare` 的 `-s` 自动识别：IP 为普通 DNS，默认端口 53；域名或 HTTPS 地址为 DoH，默认端口 443；均支持指定端口。移除 `--doh`，DoT 保持独立 `--dot`。含 DoH 的比较使用报告版本二，query 和普通比较保持版本一。
+- 测试按 9 个离线套件执行，合并重复案例并保留失败详情；新 Schema 已纳入 Windows/Linux 产物清单。
 
-剩余事项为本轮 Windows CI 验收、本机 IPv6 限制排查、真实 HTTP/2 协商及发布检查。Linux 构建流程保持不变。见 [待办](build.md#待办)。
+Windows UCRT64 构建及完整离线回归 9/9 套件通过，包含本地 TLS、IPv6、混合目标比较和报告校验；静态链接与系统 DLL 检查通过，根目录 EXE 已更新。MSVC、Linux、远端 CI 和真实公网 trace 尚未验证。
+
+本机静态 curl 位于 `build-deps/curl-ucrt64-static`；当前 c-ares 静态链接需要在本机 CMake 缓存的 `CMAKE_CXX_STANDARD_LIBRARIES` 末尾补 `-liphlpapi`。
+
+下一阶段为诊断与追踪联动，见 [迭代目标与待办](todo.md)。真实 HTTP/2 协商、干净环境依赖复验和跨平台发布验收见 [构建待办](build.md#待办)。

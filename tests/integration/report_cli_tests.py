@@ -1,6 +1,5 @@
 """通过本地模拟服务器验证 JSON 报告、Schema 和文件保存行为。"""
 
-import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import copy
@@ -12,7 +11,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import traceback
 
 sys.dont_write_bytecode = True
 import plain_query_cli_tests as plain
@@ -33,7 +31,7 @@ require = plain.require
 
 
 def case(function):
-    """登记一个由 CTest 独立运行的报告场景。"""
+    """登记一个可单独调试的报告场景。"""
     CASES[function.__name__] = function
     return function
 
@@ -72,7 +70,8 @@ def load_report(path):
         return result
 
     document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
-    VALIDATOR.validate(document)
+    validator = VALIDATOR if document["schema_version"] == 1 else Draft202012Validator(json.loads((SCHEMA.parent / "report-v2.schema.json").read_text(encoding="utf-8")))
+    validator.validate(document)
     started = datetime.fromisoformat(document["started_at"].replace("Z", "+00:00"))
     require(started.utcoffset() == timezone.utc.utcoffset(started), "报告时间必须使用 UTC")
     for result in document["results"]:
@@ -115,12 +114,19 @@ def udp_query(path, *options, expected=0, reply=None, limit_write=False):
 
 
 @case
-def report_schema_sidecar():
-    """核对交付产物中的 Schema 与仓库契约一致。"""
-    bundled = EXECUTABLE.parent / "report-v1.schema.json"
-    require(bundled.is_file(), "程序产物缺少报告 Schema")
-    require(json.loads(bundled.read_text(encoding="utf-8")) == VALIDATOR.schema,
-            "程序产物携带的 Schema 与当前契约不一致")
+def report_schema_sidecars():
+    """集中核对交付 Schema，并校验随仓库提供的目标配置示例。"""
+    names = ("report-v1.schema.json", "report-v2.schema.json", "diagnosis-v1.schema.json",
+             "diagnostic-profile-v1.schema.json", "trace-v1.schema.json")
+    for name in names:
+        schema = json.loads((SCHEMA.parent / name).read_text(encoding="utf-8"))
+        bundled = EXECUTABLE.parent / name
+        require(bundled.is_file(), f"缺少交付 Schema: {name}")
+        require(json.loads(bundled.read_text(encoding="utf-8")) == schema, f"交付 Schema 不一致: {name}")
+        Draft202012Validator.check_schema(schema)
+    schema = json.loads((SCHEMA.parent / "diagnostic-profile-v1.schema.json").read_text(encoding="utf-8"))
+    example = json.loads((SCHEMA.parent.parent / "examples" / "resolvers.json").read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(example)
 
 
 @case
@@ -267,7 +273,7 @@ def report_encrypted_queries():
                                          expect_tls_failure=not valid_ca) as server:
                     endpoint = (f"https://localhost:{server.port}/dns-query?fixture=1"
                                 if transport == "doh" else f"localhost:{server.port}")
-                    arguments = ["query", "example.com", "--" + transport, endpoint,
+                    arguments = ["query", "example.com", ("--server" if transport == "doh" else "--dot"), endpoint,
                                  "-o", path, "--force"]
                     if valid_ca:
                         arguments.extend(["--ca-file", encrypted.CA_FILE])
@@ -292,7 +298,7 @@ def report_encrypted_queries():
             with encrypted.TlsServer(transport, malformed) as server:
                 endpoint = (f"https://localhost:{server.port}/dns-query?fixture=1"
                             if transport == "doh" else f"localhost:{server.port}")
-                server.client_result = run(["query", "example.com", "--" + transport, endpoint,
+                server.client_result = run(["query", "example.com", ("--server" if transport == "doh" else "--dot"), endpoint,
                     "--ca-file", encrypted.CA_FILE, "-o", path, "--force"], 1)
             result = load_report(path)["results"][0]
             require(result["transport_status"] == "invalid_response", result)
@@ -467,28 +473,9 @@ if os.name == "nt":
 
 
 def main():
-    """发现或执行本地报告测试并输出中文失败诊断。"""
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
-    global EXECUTABLE
-    parser = plain.ChineseArgumentParser(description=__doc__)
-    parser.add_argument("--list-cases", action="store_true")
-    parser.add_argument("--executable", type=Path)
-    parser.add_argument("--case", choices=sorted(CASES))
-    args = parser.parse_args()
-    if args.list_cases:
-        print("\n".join(sorted(CASES)))
-        return 0
-    if args.executable is None or args.case is None:
-        parser.error("除 --list-cases 外，必须指定 --executable 和 --case")
-    EXECUTABLE = args.executable.resolve()
-    try:
-        CASES[args.case]()
-    except BaseException:
-        traceback.print_exc()
-        return 1
-    print(f"通过 {args.case}")
-    return 0
+    """运行共享套件入口，支持全部案例及单案例调试。"""
+    from cli_test_runner import run_suite
+    return run_suite(sys.modules[__name__])
 
 
 if __name__ == "__main__":

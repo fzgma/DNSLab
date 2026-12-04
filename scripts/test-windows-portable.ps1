@@ -9,7 +9,7 @@ $dnslabBuild = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $dnslabPrograms = if ($Configuration) { Join-Path $dnslabBuild $Configuration } else { $dnslabBuild }
 $dnslabCtest = (Get-Command ctest -CommandType Application | Select-Object -First 1).Source
 $dnslabTemporary = Join-Path ([System.IO.Path]::GetTempPath()) ('dnslab-portable-' + [guid]::NewGuid())
-$dnslabFiles = @('dnslab.exe', 'dnslab_tests.exe', 'dnslab_integration_tests.exe', 'report-v1.schema.json')
+$dnslabFiles = @('dnslab.exe', 'dnslab_tests.exe', 'dnslab_integration_tests.exe', 'report-v1.schema.json', 'report-v2.schema.json', 'diagnosis-v1.schema.json', 'diagnostic-profile-v1.schema.json', 'trace-v1.schema.json')
 $dnslabOriginalPath = $env:PATH
 $dnslabStatus = 0
 New-Item -ItemType Directory -Path $dnslabTemporary | Out-Null

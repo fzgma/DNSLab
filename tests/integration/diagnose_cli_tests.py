@@ -1,0 +1,181 @@
+"""通过本地普通和加密 DNS 服务验证解析差异诊断及其证据报告。"""
+
+import json
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+import plain_query_cli_tests as plain
+import encrypted_query_tests as encrypted
+import report_cli_tests as reports
+from jsonschema import Draft202012Validator
+
+EXECUTABLE = None
+CASES = {}
+require = plain.require
+SCHEMAS = Path(__file__).resolve().parents[2] / "schemas"
+VALIDATOR = Draft202012Validator(json.loads((SCHEMAS / "diagnosis-v1.schema.json").read_text(encoding="utf-8")))
+Draft202012Validator.check_schema(VALIDATOR.schema)
+
+
+def case(function):
+    """登记 CTest 可单独执行的场景。"""
+    CASES[function.__name__] = function
+    return function
+
+
+def target(identifier, transport, server, **options):
+    """构造版本一配置目标。"""
+    return dict(id=identifier, transport=transport, server=server, **options)
+
+
+def invoke(root, targets, expected=0, extra=(), timeout=1000, raw=None):
+    """运行真实命令并验证报告结构和所有证据引用。"""
+    profile = root / "解析目标.json"
+    report = root / "诊断报告.json"
+    profile.write_text(raw if raw is not None else json.dumps(dict(version=1, targets=targets)), encoding="utf-8")
+    result = subprocess.run([str(EXECUTABLE), "diagnose", "example.com", "--profile", str(profile),
+                             "--timeout-ms", str(timeout), "-o", str(report), *extra],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=7)
+    require(result.returncode == expected, f"预期 {expected}，实际 {result.returncode}\n{result.stdout}\n{result.stderr}")
+    if expected in (0, 1):
+        document = json.loads(report.read_text(encoding="utf-8"))
+        VALIDATOR.validate(document)
+        require(len(document["targets"]) == len(document["results"]), "目标和证据数量不同")
+        for item in [*document["diagnosis"]["groups"], *document["diagnosis"]["findings"]]:
+            require(all(0 <= i < len(targets) for i in item["result_indices"]), "证据索引越界")
+        require("分组不代表答案正确性" in result.stdout, result.stdout)
+        return result, document
+    return result, None
+
+
+@contextmanager
+def tcp_server():
+    """提供一条普通 TCP DNS 回答。"""
+    with plain.bind_socket(socket.SOCK_STREAM) as server:
+        server.listen(1)
+        def serve(deadline):
+            """读取并校验一条 TCP 问题后返回答案。"""
+            with server.accept()[0] as stream:
+                query = plain.read_frame(stream, deadline)
+                plain.check_request(query)
+                plain.send_frame(stream, plain.answer_response(query, "A"))
+        with plain.worker(serve):
+            yield plain.endpoint(server)
+
+
+@case
+def diagnose_mixed_transports_and_schema():
+    """四种传输组成同一答案组，并保存各自的查询尝试。"""
+    with tempfile.TemporaryDirectory(prefix="dnslab-诊断-") as directory, encrypted.crl_server(), \
+            reports.udp_server(lambda q: plain.answer_response(q, "A")) as udp, tcp_server() as tcp, \
+            encrypted.TlsServer("doh", encrypted.answer_handler()) as doh, \
+            encrypted.TlsServer("dot", encrypted.answer_handler()) as dot:
+        ca = Path(directory) / "私有证书.pem"
+        ca.write_bytes(encrypted.CA_FILE.read_bytes())
+        targets = [target("udp", "udp", udp), target("tcp", "tcp", tcp),
+                   target("doh", "doh", f"https://127.0.0.1:{doh.port}/dns-query?fixture=1", ca_file=str(ca)),
+                   target("dot", "dot", f"127.0.0.1:{dot.port}", ca_file=str(ca))]
+        _, document = invoke(Path(directory), targets, timeout=1500)
+        require(document["diagnosis"]["groups"] == [{"result_indices": [0, 1, 2, 3]}], str(document["diagnosis"]))
+        require([r["transport_used"] for r in document["results"]] == ["udp", "tcp", "doh", "dot"], "实际传输错误")
+        require(all(len(r["attempts"]) == 1 for r in document["results"]), "丢失查询过程")
+        encrypted.check_request(doh)
+        encrypted.check_request(dot)
+
+
+@case
+def diagnose_differences_and_response_statuses():
+    """答案分组忽略 TTL，否定、空答案、DNS 错误和截断单独说明。"""
+    def address(query, last=10, ttl=60):
+        """按地址和 TTL 构造用于分组比较的回答。"""
+        record = b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, ttl, 4) + bytes([192, 0, 2, last])
+        return plain.response(query, [record])
+    replies = [address, lambda q: address(q, ttl=30), lambda q: address(q, last=11),
+               lambda q: plain.response(q, rcode=3), lambda q: plain.response(q),
+               lambda q: plain.response(q, rcode=2), lambda q: plain.response(q, truncated=True)]
+    with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+        endpoints = [stack.enter_context(reports.udp_server(reply)) for reply in replies]
+        targets = [target(f"s{i}", "udp", endpoint) for i, endpoint in enumerate(endpoints)]
+        output, document = invoke(Path(directory), targets)
+        summary = document["diagnosis"]
+        require(summary["valid_responses"] == 7 and len(summary["groups"]) == 5, str(summary))
+        require(summary["groups"][0]["result_indices"] == [0, 1], str(summary))
+        require({"code": "ttl_difference", "result_indices": [0, 1]} in summary["findings"], "缺少 TTL 证据")
+        codes = {f["code"] for f in summary["findings"]}
+        require({"answer_difference", "rcode_difference", "nxdomain", "no_direct_answer",
+                 "dns_error_response", "truncated_response"} <= codes, str(codes))
+        require("证据 [7:s6]" in output.stdout, output.stdout)
+
+
+@case
+def diagnose_partial_and_total_failure():
+    """失败不取消后续目标，也不作为空答案参与比较。"""
+    with tempfile.TemporaryDirectory() as directory, plain.bind_socket(socket.SOCK_DGRAM) as silent, \
+            reports.udp_server(lambda q: plain.answer_response(q, "A")) as good:
+        targets = [target("silent", "udp", plain.endpoint(silent)), target("good", "udp", good)]
+        _, document = invoke(Path(directory), targets, expected=1, timeout=100)
+        require(document["results"][0]["transport_status"] == "timeout", "未保留超时")
+        require(document["results"][1]["transport_status"] == "success", "失败后未继续查询")
+        require(document["diagnosis"]["groups"] == [{"result_indices": [1]}], "失败被当作空答案")
+    with tempfile.TemporaryDirectory() as directory, plain.bind_socket(socket.SOCK_DGRAM) as one, \
+            plain.bind_socket(socket.SOCK_DGRAM) as two:
+        targets = [target("one", "udp", plain.endpoint(one)), target("two", "udp", plain.endpoint(two))]
+        _, document = invoke(Path(directory), targets, expected=1, timeout=100)
+        require(not document["diagnosis"]["groups"], "全失败仍产生答案组")
+        require(document["diagnosis"]["valid_responses"] == 0, "全失败统计错误")
+
+
+@case
+def diagnose_preflight_never_queries_valid_prefix():
+    """后置无效目标和含糊 JSON 均不能让前置目标收到请求。"""
+    with tempfile.TemporaryDirectory() as directory, plain.bind_socket(socket.SOCK_DGRAM) as server:
+        valid = target("first", "udp", plain.endpoint(server))
+        invalid = [target("bad", "doh", "http://bad.example"),
+                   target("first", "tcp", "127.0.0.1:53"),
+                   target("duplicate", "udp", plain.endpoint(server)),
+                   target("bad", "dot", "dns.example", ca_file="missing-ca.pem"),
+                   target("bad", "udp", "127.0.0.1", misspelled=True)]
+        for item in invalid:
+            invoke(Path(directory), [valid, item], expected=2)
+        for raw in ['{"version":1,"version":2,"targets":[]}', '[]', '{',
+                    '{"version":true,"targets":[]}', '[' * 40 + '0' + ']' * 40]:
+            invoke(Path(directory), [], expected=2, raw=raw)
+        server.settimeout(0.1)
+        try:
+            server.recvfrom(65535)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("预检失败仍发起了查询")
+
+
+@case
+def diagnose_report_overwrite_protection():
+    """诊断复用报告原子保存与显式覆盖语义。"""
+    with tempfile.TemporaryDirectory() as directory, \
+            reports.udp_server(lambda q: plain.answer_response(q, "A"), count=2) as one, \
+            reports.udp_server(lambda q: plain.answer_response(q, "A"), count=2) as two:
+        root = Path(directory)
+        report = root / "诊断报告.json"
+        report.write_bytes(b"original")
+        targets = [target("one", "udp", one), target("two", "udp", two)]
+        invoke(root, targets, expected=3)
+        require(report.read_bytes() == b"original", "默认覆盖了已有报告")
+        invoke(root, targets, extra=["--force"])
+        reports.no_temporary_files(root)
+
+
+def main():
+    """运行共享套件入口，支持全部案例及单案例调试。"""
+    from cli_test_runner import run_suite
+    return run_suite(sys.modules[__name__])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

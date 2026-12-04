@@ -4,7 +4,7 @@
 
 ## 支持范围
 
-DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较普通 DNS 服务器。当前支持 A/AAAA、UDP/TCP、DoH/DoT、`compare` 和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较功能使用当前源码构建。
+DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较响应、诊断解析差异并追踪委派链。当前支持 A/AAAA、UDP/TCP、DoH/DoT、`compare`、`diagnose`、`trace` 和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较、诊断和追踪功能使用当前源码构建。
 
 ## 命令与选项
 
@@ -12,15 +12,14 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 
 ```text
 .\dnslab query example.com -s 1.1.1.1
-.\dnslab query example.com --doh https://cloudflare-dns.com/dns-query
+.\dnslab query example.com -s dns.alidns.com:8443
 .\dnslab query example.com --dot dns.google -t AAAA
 .\dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8 -o report.json
 ```
 
 | 选项 | 用途及默认值 |
 | --- | --- |
-| `--server` / `-s` | 普通 DNS IP 端点，默认端口 53 |
-| `--doh` | 缺省补 `https://` 和 `/dns-query`，默认端口 443 |
+| `--server` / `-s` | 自动识别：IP 为普通 DNS（53），域名/HTTPS 为 DoH（443），均支持端口 |
 | `--dot` | 主机名或 IP 端点，默认端口 853 |
 | `--type` / `-t` | A、AAAA，默认 A，值忽略大小写 |
 | `--transport` / `-T` | `auto`、`udp`、`tcp`，默认 `auto`，仅普通 DNS 可用 |
@@ -31,9 +30,22 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 | `--help` / `-h` | 顶层或子命令帮助 |
 | `--version` / `-V` | 顶层版本 |
 
-`query` 要求一个名称，并从 `--server`、`--doh`、`--dot` 中选一。`compare` 要求一个名称及至少两个不同普通端点，通过重复 `-s` 传入。其他带值选项重复指定报错，加密查询显式指定 `--transport auto` 也报错。无参数显示帮助。
+`query` 要求一个名称，并从 `--server`、`--dot` 中选一。`compare` 重复 `-s` 指定至少两个不同目标，支持普通 DNS 与 DoH 混合；DoT 保持独立查询入口。其他带值选项重复指定报错。加密单次查询显式指定 `--transport auto` 也报错；混合比较的 `-T` 仅影响其中 IP 目标，全为 DoH 时拒绝显式 `-T`。`compare --ca-file` 应用于全部 DoH 目标，没有 DoH 时拒绝。无参数显示帮助。
 
 ## 输入规则
+
+`-s` 按语法选择协议：完整 IP 端点使用普通 DNS，域名或 HTTPS URL 使用 DoH。端口不决定协议：`223.5.5.5:443` 仍是普通 DNS；IP 使用 DoH 必须显式写 `https://`。不通过网络探测或失败重试猜测协议。
+
+| `-s` 输入示例 | 目标 |
+| --- | --- |
+| `223.5.5.5` / `223.5.5.5:5353` | UDP 53 / UDP 5353，默认保留截断后 TCP 回退 |
+| `dns.alidns.com` | `https://dns.alidns.com:443/dns-query` |
+| `dns.alidns.com:8443` | `https://dns.alidns.com:8443/dns-query` |
+| `dns.alidns.com/custom?x=1` | DoH，保留路径和查询参数 |
+| `https://223.5.5.5/dns-query` | 显式指定 IP 的 DoH |
+| 裸 IPv6 / `[IPv6]:5353` | 普通 DNS 53 / 5353 |
+
+`223.5.5.999`、`127.1`、非法端口和非 HTTPS URL 直接报错；错误 IP 不会退而解释为 DoH 域名。目标完整预检、规范化去重后才发起任何查询。
 
 | 输入 | 规则 |
 | --- | --- |
@@ -71,7 +83,10 @@ NOERROR 缺少原名称、类型和 class 的直接答案时显示缺少直接�
 
 NXDOMAIN、SERVFAIL、REFUSED 等有效 DNS 响应返回 `0`。比较全部取得有效响应时返回 `0`，任一查询失败返回 `1`，内部错误优先返回 `3`，已有结果和尝试始终保留。
 
+`compare` 的终端输出以首个成功响应为参照，只显示一份参照答案；其他服务器响应一致时省略其区块，末尾汇总一致数量。记录顺序、名称 ASCII 大小写、事务 ID、耗时和传输过程不作为响应差异。存在差异时仅显示变化的响应码、标志和记录：`-` 表示相对参照缺失，`+` 表示新增，`~` 表示可匹配记录的 TTL 变化。查询失败仍指出服务器与原因。JSON 报告始终保留每台服务器的完整结果与尝试。
+
 ## JSON 报告
+
 
 `query` 和 `compare` 都可使用 `-o report.json`，同时保留终端输出。默认拒绝覆盖任何已有目标，`--force` 显式允许替换。单独 `--force` 是参数错误，返回 `2`。保存失败返回 `3`，优先于查询失败。
 
@@ -88,10 +103,80 @@ NXDOMAIN、SERVFAIL、REFUSED 等有效 DNS 响应返回 `0`。比较全部取�
 
 名称使用 DNS 字节转义文本，类型与 class 保留数字，记录保存 TTL、`rdata_kind` 和 `value`。未知 RDATA 的值包含 `length` 和十六进制 `hex`。错误使用稳定字符串代码，保留系统码、后端码、HTTP 状态、阶段和偏移。
 
-结构版本为 `1`，契约见 [JSON Schema](../schemas/report-v1.schema.json)，构建产物附带同名 Schema。破坏性调整提高结构版本。
+单服务器 query 和仅普通 DNS 的 compare 继续使用 [report-v1.schema.json](../schemas/report-v1.schema.json)。compare 包含任意 DoH 目标时使用 [report-v2.schema.json](../schemas/report-v2.schema.json)，`schema_version=2`、`options.transport=mixed`，并用 `options.plain_transport` 保存普通目标请求模式；CA 文件设置和全部实际结果均保留。两份 Schema 随产物交付。
+
+## 解析差异诊断
+
+```powershell
+.\dnslab diagnose example.com --profile examples/resolvers.json
+.\dnslab diagnose example.com --profile examples/resolvers.json -t AAAA --timeout-ms 2000 -o diagnosis.json
+```
+
+`diagnose` 接受名称、必填 `--profile`、`-t/--type A|AAAA`、`--timeout-ms`、`-o/--output`、`-f/--force`。传输与 CA 设置由每个目标单独提供。示例配置：
+
+```json
+{
+  "version": 1,
+  "targets": [
+    {"id": "plain", "transport": "udp", "server": "1.1.1.1"},
+    {"id": "https", "transport": "doh", "server": "cloudflare-dns.com"},
+    {"id": "tls", "transport": "dot", "server": "dns.google"}
+  ]
+}
+```
+
+配置须为不超过 1 MiB 的 UTF-8 JSON 普通文件，版本为整数 `1`，包含 2–32 个目标。每目标必须有 `id`、`transport`、`server`，加密目标可增加 `ca_file`。所有文件路径相对于进程当前工作目录。拒绝未知字段、重复 JSON 键、重复 ID 和同一传输方式的规范化重复端点；同一 IP 的 UDP 与 TCP 可同时使用。
+
+ID 为 1–64 字节 ASCII 字母、数字、点、下划线或连字符。`transport` 为 `auto`、`udp`、`tcp`、`doh` 或 `dot`。端点和 CA 使用现有查询校验规则，普通目标禁止指定 CA。配置契约见 [diagnostic-profile-v1.schema.json](../schemas/diagnostic-profile-v1.schema.json)；端点语义、唯一性和文件可读性由程序继续检查。
+
+程序先校验全部配置、目标和 CA，再按配置顺序查询；每目标独立取得完整超时预算，局部失败继续后续目标，总时间可能超过单目标预算。加密失败不回退明文。
+
+分组以 **RCODE 和答案区记录多重集合** 为准，忽略事务 ID、耗时、记录顺序、名称 ASCII 大小写和 TTL，保留重复记录数量。CNAME 名称和目标参与比较，本阶段不主动追踪别名。每个结果都会归入同等地位的答案组，不采用多数票或首个结果作为正确答案。权威区、附加区、标志及可匹配记录的 TTL 另作差异发现，逐对关联证据。
+
+有效响应分别标注直接答案、NOERROR 无直接答案、NXDOMAIN 或其他非零 RCODE；无直接答案不自动断言为 NODATA。截断响应保留完整查询证据，但不参与完整答案分组和逐对差异比较。查询失败单独保留；可比较完整响应不足两个时明确提示。
+
+终端先显示分组和发现，再按目标展示全部查询结果及尝试过程。终端证据序号从 1 开始，JSON 的 `result_indices` 从 0 开始。分组和发现不代表答案正确性，不根据差异自动判断污染、缓存陈旧或配置错误。
+
+诊断报告使用独立 [diagnosis-v1.schema.json](../schemas/diagnosis-v1.schema.json)，结构版本为 `1`，不改变原有 query/compare Schema。除原查询报告字段外，增加与 `results` 顺序对应的 `targets`（规范目标配置）和 `diagnosis`（有效响应数量、答案分组和发现）。每条发现的稳定 `code` 与 `result_indices` 指向原始结果，原始结果保留完整响应、错误和全部尝试。`valid_responses` 包括有效截断响应，分组排除它们。
+
+所有目标取得有效响应返回 `0`（包括 DNS 错误响应、答案差异及显式 UDP 截断），任一查询失败返回 `1`，配置或参数错误返回 `2`，内部错误或报告生成/保存失败优先返回 `3`。覆盖保护和原子保存与原报告一致。
+
+## 委派链追踪
+
+```powershell
+.\dnslab trace example.com
+.\dnslab trace example.com -t AAAA --timeout-ms 1500 --total-timeout-ms 15000 -o trace.json
+# 私有实验环境：显式起始根与发现服务器的端口
+.\dnslab trace www.example.test --root 127.0.0.1:1053 --authority-port 1053
+```
+
+`trace` 接受 A/AAAA，使用普通 UDP，收到有效匹配的截断响应后回退 TCP；全部请求关闭 RD。默认从内置 13 组根服务器 IPv4/IPv6 提示开始，地址族交错排列，不使用系统 DNS 或递归服务器查 NS 地址。`--root` 可重复指定最多 26 个不同 IP 端点，替代全部内置提示，适合私有根和本地实验。此模式逐跳查询完整目标名称，不做 QNAME 最小化。
+
+| 选项 | 默认值与含义 |
+| --- | --- |
+| `--timeout-ms` | `1500`，每次事务 100–30000 ms，含 UDP/TCP 回退 |
+| `--total-timeout-ms` | `15000`，全程 100–30000 ms，含全部委派、地址依赖与 CNAME |
+| `--max-queries` | `128`，全程 1–512 次 DNS 事务，UDP/TCP 回退计为一次 |
+| `--max-depth` | `32`，允许 1–64，根深度为 0，委派、NS 地址依赖和 CNAME 均增加深度 |
+| `--authority-port` | `53`，由 glue 或 NS 地址查询发现的服务器使用此端口；起始根仍使用自身端点端口 |
+| `-o/--output`、`-f/--force` | 保存完整 JSON 追踪报告，覆盖保护和原子保存与原报告一致 |
+
+程序从响应权威区选择包含问题名称、严格位于当前区域下方的最具体 NS 委派。仅直接采用 **委派区域内 NS 名称** 的匹配 IN A/AAAA glue，其他附加记录不作为跳转依据。区域外 NS 的附加地址会标记为忽略；没有可用 glue 的 NS 从根独立迭代查询 A/AAAA，保留地址来源及证据步骤。已经尝试过有效区域内 glue 的 NS 不会再次从根追问自身，以便保留备用路径的预算。每跳最多处理 32 个 NS 和 32 个 glue 地址，达到上限有过程记录。
+
+候选超时、DNS 错误、无效或不推进委派、未提供可用权威信息、TCP 后仍截断等情况均保留原事务，并继续候选路径。NS 地址依赖和 CNAME 使用活动问题集合检测循环，分支失败可回退至同级其他候选。NS 地址解析成功后不在本次追踪之外缓存结果。
+
+最终答案须为 AA 响应中匹配当前问题的 IN 记录。权威 CNAME 从根重新追踪目标，忽略同包中未经该目标区域独立追踪的终点地址；冲突 CNAME 或 CNAME 与直接答案并存时拒绝该候选。NXDOMAIN/NODATA 结束条件为 AA 和当前区域的 SOA；NOERROR 无匹配答案但没有这些证据时不宣称 NODATA。NXDOMAIN 同包包含 CNAME 时继续追踪目标，将终点名称与原名称区分。
+
+默认每次查询一行，展示当前区域、服务器、耗时、下一委派或别名目标，保留失败原因和 UDP→TCP 回退；子问题变化时显示查询名称，末尾仅列最终问题的答案。使用 `-v/--verbose` 展开每跳完整响应、地址来源、深度、父步骤和全部传输尝试。`-o` 在两种显示模式下都保存完整证据。根提示和显式根尚未由 DNS 委派提供 NS 名称，其名称字段为 `.`。终端步骤从 1 开始，JSON 索引从 0 开始。
+
+报告使用独立自包含 [trace-v1.schema.json](../schemas/trace-v1.schema.json)，保留全部事务的 `results` 与同序 `trace.steps`、额外分支事件、终点状态/名称/索引及实际根与限制。NS/SOA 在追踪报告中结构化输出。原 query/compare/diagnose 版本一报告继续以原始不透明 RDATA 表示 NS/SOA，以保持既有 Schema 契约。
+
+取得权威答案、NXDOMAIN 或 NODATA 返回 `0`，即使之前有失败候选；未完成、循环或达到限制返回 `1`，参数错误返回 `2`，内部错误或报告失败优先返回 `3`。中间失败不会被删除。
+
+追踪记录本机直接查询权威体系的一条路径，权威身份依据查询路径和服务器的 AA 声明，尚未进行 DNSSEC 验证；它不能还原其他递归服务器的缓存或实际路径。受本机到权威服务器的 UDP/TCP 53 可达性影响，递归查询能成功不保证 trace 可完成。诊断与追踪联动属于后续阶段。
 
 ## 功能边界
 
-当前直接查询类型为 A/AAAA，加密服务器比较、DNSSEC 验证、IDN 转换及自动追踪 CNAME 尚未提供。更多类型、多轮采样、历史报告、批量输入和并发属于长期候选。
+当前直接查询类型为 A/AAAA，混合加密目标比较由 `diagnose` 提供；`trace` 支持委派与 CNAME 追踪，普通 `query` 不主动追踪 CNAME。DNSSEC 验证和 IDN 转换尚未提供。更多类型、多轮采样、历史报告、批量输入和并发属于长期候选。
 
 查询发送给用户指定的服务器，工具不收集遥测。系统 DNS/Hosts/路由修改、自动发现服务器、扫描、递归解析器和公共 DNS 排名不在项目范围内。

@@ -147,11 +147,22 @@ Json question_json(const dns::DnsQuestion& question) {
 }
 
 /// 将一个记录区转换为有序记录列表，保留未知类型及原始数据。
-Json records_json(std::span<const dns::ResourceRecord> records) {
+Json records_json(std::span<const dns::ResourceRecord> records, bool structured = false) {
     auto result = Json::array();
     for (const auto& record : records) {
         Json item{{"name", dns::format_name(record.owner)}, {"type", record.type},
                   {"class", record.rr_class}, {"ttl", record.ttl}};
+        // 旧版查询/诊断报告继续按原契约保存 NS/SOA 原始字节；追踪才使用结构化值。
+        if (!structured && (record.type == 2 || record.type == 6)) {
+            std::string hex;
+            for (const auto byte : record.wire_rdata) {
+                hex += std::format("{:02x}", std::to_integer<unsigned>(byte));
+            }
+            item["rdata_kind"] = "opaque";
+            item["value"] = {{"length", record.wire_rdata.size()}, {"hex", std::move(hex)}};
+            result.push_back(std::move(item));
+            continue;
+        }
         /// 按记录数据类型保留地址、名称或不透明字节。
         std::visit([&](const auto& data) {
             using T = std::decay_t<decltype(data)>;
@@ -169,6 +180,11 @@ Json records_json(std::span<const dns::ResourceRecord> records) {
             } else if constexpr (std::is_same_v<T, dns::NameData>) {
                 item["rdata_kind"] = "name";
                 item["value"] = dns::format_name(data.name);
+            } else if constexpr (std::is_same_v<T, dns::SoaData>) {
+                item["rdata_kind"] = "soa";
+                item["value"] = {{"primary", dns::format_name(data.primary)}, {"mailbox", dns::format_name(data.mailbox)},
+                    {"serial", data.serial}, {"refresh", data.refresh}, {"retry", data.retry},
+                    {"expire", data.expire}, {"minimum", data.minimum}};
             } else if constexpr (std::is_same_v<T, dns::OpaqueData>) {
                 item["rdata_kind"] = "opaque";
                 std::string hex;
@@ -184,7 +200,7 @@ Json records_json(std::span<const dns::ResourceRecord> records) {
 }
 
 /// 序列化完整响应及其四个记录集合，原始标志保留未解释的位。
-Json message_json(const dns::DnsMessage& message) {
+Json message_json(const dns::DnsMessage& message, bool structured = false) {
     const auto& header = message.header;
     auto questions = Json::array();
     for (const auto& question : message.questions) { questions.push_back(question_json(question)); }
@@ -194,9 +210,9 @@ Json message_json(const dns::DnsMessage& message) {
                 {"tc", header.truncated()}, {"rd", header.recursion_desired()},
                 {"ra", header.recursion_available()}, {"ad", header.authenticated_data()},
                 {"cd", header.checking_disabled()}}},
-            {"questions", std::move(questions)}, {"answers", records_json(message.answers)},
-            {"authority", records_json(message.authority)},
-            {"additional", records_json(message.additional)}};
+            {"questions", std::move(questions)}, {"answers", records_json(message.answers, structured)},
+            {"authority", records_json(message.authority, structured)},
+            {"additional", records_json(message.additional, structured)}};
 }
 
 /// 保存机器可读的错误代码、阶段及原始数字诊断。
@@ -260,7 +276,7 @@ std::string_view status(const app::QueryError& error) {
 }
 
 /// 将每次尝试的完整响应或失败按发生顺序写入报告。
-Json attempts_json(std::span<const app::QueryAttempt> attempts) {
+Json attempts_json(std::span<const app::QueryAttempt> attempts, bool structured = false) {
     auto result = Json::array();
     for (const auto& attempt : attempts) {
         Json item{{"transport", identifier(attempt.transport)},
@@ -268,7 +284,7 @@ Json attempts_json(std::span<const app::QueryAttempt> attempts) {
                   {"ignored_messages", attempt.ignored_messages},
                   {"response", nullptr}, {"error", nullptr}};
         if (attempt.outcome) {
-            item["response"] = message_json(*attempt.outcome);
+            item["response"] = message_json(*attempt.outcome, structured);
         } else {
             item["error"] = failure_json(attempt.outcome.error().code, attempt.outcome.error().detail);
         }
@@ -279,12 +295,12 @@ Json attempts_json(std::span<const app::QueryAttempt> attempts) {
 
 /// 统一普通和加密查询的成功条目，保留响应与全部尝试。
 template<class Result>
-Json success_json(std::string server, const Result& result) {
-    auto item = message_json(result.response);
+Json success_json(std::string server, const Result& result, bool structured = false) {
+    auto item = message_json(result.response, structured);
     item.update(Json{{"server", std::move(server)},
         {"transport_used", identifier(result.transport)}, {"transport_status", "success"},
         {"elapsed_ms", milliseconds(result.elapsed)}, {"duration_ms", milliseconds(result.elapsed)},
-        {"ignored_messages", result.ignored_messages}, {"attempts", attempts_json(result.attempts)},
+        {"ignored_messages", result.ignored_messages}, {"attempts", attempts_json(result.attempts, structured)},
         {"error", nullptr}});
     return item;
 }
@@ -292,8 +308,8 @@ Json success_json(std::string server, const Result& result) {
 } // 匿名命名空间
 
 /// 输出普通服务器的规范地址和成功结果。
-Json make_result(const app::QueryResult& result) {
-    return success_json(net::format_endpoint(result.server), result);
+Json make_result(const app::QueryResult& result, bool structured_records) {
+    return success_json(net::format_endpoint(result.server), result, structured_records);
 }
 
 /// 输出加密服务器的规范地址和成功结果。
@@ -302,13 +318,13 @@ Json make_result(const app::EncryptedQueryResult& result) {
 }
 
 /// 缺少有效响应时保持响应码、标志与有效响应耗时为空。
-Json make_failure(std::string_view server, const app::QueryError& error) {
+Json make_failure(std::string_view server, const app::QueryError& error, bool structured_records) {
     Json result{{"server", server}, {"transport_used", nullptr},
         {"transport_status", status(error)}, {"elapsed_ms", nullptr},
         {"duration_ms", milliseconds(error.elapsed)}, {"transaction_id", nullptr},
         {"rcode", nullptr}, {"flags", nullptr}, {"questions", Json::array()},
         {"answers", Json::array()}, {"authority", Json::array()}, {"additional", Json::array()},
-        {"ignored_messages", error.ignored_messages}, {"attempts", attempts_json(error.attempts)},
+        {"ignored_messages", error.ignored_messages}, {"attempts", attempts_json(error.attempts, structured_records)},
         {"error", failure_json(error.code, error.detail)}};
     if (!error.attempts.empty()) {
         result["transport_used"] = identifier(error.attempts.back().transport);
@@ -326,9 +342,9 @@ Json make_results(const app::CompareResult& comparison) {
     return results;
 }
 
-/// 生成结构版本为一的完整报告，UTC 时间与单调时钟耗时分别保存。
+/// 原查询保留版本一，含加密目标的比较使用版本二并保存普通传输选项。
 Json make_document(const Context& context, std::chrono::microseconds duration, Json results) {
-    return {{"schema_version", 1}, {"tool_version", context.tool_version},
+    Json document{{"schema_version", context.command == "compare" && context.transport == "mixed" ? 2 : 1}, {"tool_version", context.tool_version},
         {"command", context.command},
         {"started_at", std::format("{:%FT%TZ}",
             std::chrono::floor<std::chrono::milliseconds>(context.started_at))},
@@ -336,6 +352,82 @@ Json make_document(const Context& context, std::chrono::microseconds duration, J
         {"options", {{"timeout_ms", context.timeout.count()}, {"transport", context.transport},
                      {"ca_file", context.ca_file.empty() ? Json(nullptr) : Json(context.ca_file)}}},
         {"results", std::move(results)}};
+    if (context.command == "compare" && context.transport == "mixed") { document["options"]["plain_transport"] = context.plain_transport; }
+    return document;
+}
+
+/// 扩展查询证据为独立版本的诊断报告，索引保持配置顺序。
+Json make_diagnostic_document(const Context& context, const app::DiagnosticResult& diagnosis) {
+    auto results = Json::array();
+    auto targets = Json::array();
+    for (const auto& entry : diagnosis.entries) {
+        results.push_back(entry.outcome ? std::visit([](const auto& value) {
+            return make_result(value);
+        }, *entry.outcome) : make_failure(app::target_address(entry.target), entry.outcome.error()));
+        targets.push_back({{"id", entry.target.id}, {"transport", app::target_transport(entry.target)},
+            {"server", app::target_address(entry.target)},
+            {"ca_file", entry.target.tls.ca_file.empty() ? Json(nullptr) : Json(entry.target.tls.ca_file)}});
+    }
+    auto document = make_document(context, diagnosis.elapsed, std::move(results));
+    document["command"] = "diagnose";
+    document["options"]["transport"] = "mixed";
+    document["targets"] = std::move(targets);
+    auto groups = Json::array();
+    for (const auto& group : diagnosis.summary.groups) {
+        groups.push_back({{"result_indices", group.result_indices}});
+    }
+    auto findings = Json::array();
+    for (const auto& finding : diagnosis.summary.findings) {
+        findings.push_back({{"code", finding.code}, {"result_indices", finding.result_indices}});
+    }
+    document["diagnosis"] = {{"valid_responses", diagnosis.summary.valid_responses},
+        {"groups", std::move(groups)}, {"findings", std::move(findings)}};
+    return document;
+}
+
+/// 使用原查询序列化保留每个网络事务，并用独立步骤模型连接追踪证据。
+Json make_trace_document(const Context& context, const app::TraceResult& trace) {
+    auto results = Json::array();
+    auto steps = Json::array();
+    for (const auto& step : trace.steps) {
+        results.push_back(step.outcome ? make_result(*step.outcome, true) :
+            make_failure(net::format_endpoint(step.server.endpoint), step.outcome.error(), true));
+        steps.push_back({{"query", question_json(step.question)}, {"zone", dns::format_name(step.zone)},
+            {"nameserver", dns::format_name(step.server.nameserver)}, {"address_source", step.server.source},
+            {"address_step", step.server.address_step ? Json(*step.server.address_step) : Json(nullptr)},
+            {"parent", step.parent ? Json(*step.parent) : Json(nullptr)}, {"depth", step.depth},
+            {"decision", step.decision}});
+    }
+    auto document = make_document(context, trace.elapsed, std::move(results));
+    document["command"] = "trace";
+    auto roots = Json::array();
+    for (const auto& root : trace.options.roots) { roots.push_back(net::format_endpoint(root)); }
+    document["options"] = {{"timeout_ms", trace.options.query_timeout.count()},
+        {"total_timeout_ms", trace.options.total_timeout.count()}, {"max_queries", trace.options.max_queries},
+        {"max_depth", trace.options.max_depth}, {"authority_port", trace.options.authority_port},
+        {"roots", std::move(roots)}, {"recursion_desired", false}, {"transport", "auto"}};
+    auto events = Json::array();
+    for (const auto& event : trace.events) {
+        events.push_back({{"code", event.code}, {"name", dns::format_name(event.name)},
+            {"step", event.step ? Json(*event.step) : Json(nullptr)}});
+    }
+    document["trace"] = {{"status", trace.status}, {"final_name", dns::format_name(trace.final_name)},
+        {"final_step", trace.final_step ? Json(*trace.final_step) : Json(nullptr)},
+        {"steps", std::move(steps)}, {"events", std::move(events)}};
+    return document;
+}
+
+/// 统一目标查询保持原普通/加密结果序列化规则。
+Json make_result(const app::TargetSuccess& result) {
+    return std::visit([](const auto& value) { return make_result(value); }, result);
+}
+/// 混合比较完整保存每个目标的规范地址和结果。
+Json make_results(const app::TargetComparison& comparison) {
+    auto results = Json::array();
+    for (const auto& entry : comparison.entries) {
+        results.push_back(entry.outcome ? make_result(*entry.outcome) : make_failure(app::target_address(entry.target), entry.outcome.error()));
+    }
+    return results;
 }
 
 } // 命名空间 dnslab::report

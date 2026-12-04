@@ -80,7 +80,7 @@ Windows 从根目录使用 `.\dnslab`，Linux 使用 `./dnslab`。VS Code 安装
 
 Windows 可在开发 PowerShell 中运行 `./scripts/test-windows-portable.ps1 -BuildDirectory build-mingw-debug`（MSVC 加 `-Configuration Debug` 并指定对应目录）。脚本将三个 EXE 和 Schema 复制到临时目录验证启动，再以仅含 Windows 系统目录的 PATH 执行三类测试，日志写入构建目录的 `test-results`。
 
-测试离线执行，IPv4/IPv6 都需通过。报告用例使用仓库内 Schema 和 jsonschema 验证真实命令输出，覆盖并发发布、覆盖保护及写入失败。`smoke` 验证命令入口，`unit` 验证内存逻辑，`integration` 验证回环网络与加密传输，可用 `ctest --preset mingw-debug -L '^unit$'` 筛选。单元及集成用例上限 10 秒，冒烟测试 30 秒。
+测试离线执行，IPv4/IPv6 都需通过。CTest 按 9 个套件执行，内部保留逻辑案例、SECTION 与参数的失败详情。报告用例用 jsonschema 验证真实报告，覆盖并发发布、覆盖保护及写入失败。`smoke` 验证命令入口，`unit` 验证内存逻辑，`integration` 验证回环网络与 CLI，可用 `ctest --preset mingw-debug -L '^unit$'` 筛选。CLI 测试脚本支持 `--list-cases` 列出案例，使用 `--executable <程序路径> --case <案例名>` 单独运行。
 
 TLS 测试固定占用 `127.0.0.1:18453` 提供撤销列表，同一套加密测试避免跨 CTest 进程并行运行。证书维护见 [TLS 夹具说明](../tests/fixtures/tls/README.md)。
 

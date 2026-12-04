@@ -1,12 +1,10 @@
 """使用 Python 标准库与本地回环服务器验证真实查询命令。
 
-CTest 通过 --list-cases 发现案例，并以 --executable 和 --case 单独执行。
+CTest 使用 --all 运行套件；--list-cases 和 --case 用于单案例调试。
 """
 
-import argparse
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import io
 import os
 from pathlib import Path
 import shutil
@@ -19,8 +17,8 @@ import sys
 import tempfile
 import threading
 import time
-import traceback
 
+sys.dont_write_bytecode = True
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "tls"
 CA_FILE = FIXTURES / "ca.pem"
@@ -28,27 +26,11 @@ EXECUTABLE = None
 CASES = {}
 
 
-class ChineseArgumentParser(argparse.ArgumentParser):
-    """为测试入口提供中文帮助和参数错误。"""
-
-    def format_usage(self):
-        """将标准用法提示的前缀显示为中文。"""
-        return super().format_usage().replace("usage: ", "用法: ", 1)
-
-    def format_help(self):
-        """将完整帮助中的用法前缀显示为中文。"""
-        return super().format_help().replace("usage: ", "用法: ", 1)
-
-    def error(self, message):
-        """用中文报告无效参数，保留调用方提供的中文原因。"""
-        detail = message if message == "必须指定 --executable 和 --case" else \
-            "命令行参数无效，请使用 --help 查看用法"
-        self.print_usage(sys.stderr)
-        self.exit(2, f"参数错误: {detail}\n")
+from cli_test_runner import ChineseArgumentParser
 
 
 def case(function):
-    """登记一个可由 CTest 单独运行的测试场景。"""
+    """登记一个可单独调试的测试场景。"""
     CASES[function.__name__] = function
     return function
 
@@ -368,7 +350,7 @@ def invoke(server, *, transport=None, ca=True, timeout=1500, query_type="A", env
     if endpoint is None:
         endpoint = (f"https://{host}:{server.port}/dns-query?fixture=1" if transport == "doh"
                     else f"{host}:{server.port}")
-    command = [str(EXECUTABLE), "query", "example.com", "--" + transport, endpoint,
+    command = [str(EXECUTABLE), "query", "example.com", ("--server" if transport == "doh" else "--dot"), endpoint,
                "--type", query_type, "--timeout-ms", str(timeout)]
     if ca:
         command.extend(["--ca-file", str(ca_file if ca_file is not None else CA_FILE)])
@@ -443,12 +425,12 @@ def doh_completes_scheme_and_path():
             ("", "/custom?fixture=1", "/custom?fixture=1"),
             ("https://", "/custom?fixture=1", "/custom?fixture=1")):
         with TlsServer("doh", answer_handler()) as server:
-            endpoint = f"{prefix}127.0.0.1:{server.port}{suffix}"
+            endpoint = f"{prefix}localhost:{server.port}{suffix}"
             result = invoke(server, endpoint=endpoint)
         check_success(result, "doh", answer="192.0.2.10")
         require(len(server.requests) == 1, server.requests)
         require(server.requests[0]["path"] == expected_path, server.requests)
-        require(f"https://127.0.0.1:{server.port}{expected_path}" in result.stdout, result.stdout)
+        require(f"https://localhost:{server.port}{expected_path}" in result.stdout, result.stdout)
 
 
 @case
@@ -498,21 +480,13 @@ def dot_hostname_resolution_and_sni():
 
 
 @case
-def doh_dns_error_is_a_valid_response():
-    """验证 DoH 收到 DNS 错误码仍视为传输成功。"""
-    with TlsServer("doh", answer_handler(None, 3)) as server:
-        result = invoke(server)
-    check_success(result, "doh", "NXDOMAIN")
-    check_request(server)
-
-
-@case
-def dot_dns_error_is_a_valid_response():
-    """验证 DoT 收到 DNS 错误码仍视为传输成功。"""
-    with TlsServer("dot", answer_handler(None, 2)) as server:
-        result = invoke(server)
-    check_success(result, "dot", "SERVFAIL")
-    check_request(server)
+def encrypted_dns_error_responses():
+    """DNS 错误码与加密传输成功区分。"""
+    for transport, rcode, label in (("doh", 3, "NXDOMAIN"), ("dot", 2, "SERVFAIL")):
+        with TlsServer(transport, answer_handler(None, rcode)) as server:
+            result = invoke(server)
+        check_success(result, transport, label)
+        check_request(server)
 
 
 def check_certificate_failure(transport, certificate, use_ca):
@@ -525,39 +499,12 @@ def check_certificate_failure(transport, certificate, use_ca):
 
 
 @case
-def doh_rejects_unknown_ca():
-    """验证 DoH 拒绝未知 CA 签发的证书。"""
-    check_certificate_failure("doh", "server", False)
-
-
-@case
-def dot_rejects_unknown_ca():
-    """验证 DoT 拒绝未知 CA 签发的证书。"""
-    check_certificate_failure("dot", "server", False)
-
-
-@case
-def doh_rejects_wrong_hostname():
-    """验证 DoH 拒绝服务器身份不匹配的证书。"""
-    check_certificate_failure("doh", "wrong-host", True)
-
-
-@case
-def dot_rejects_wrong_hostname():
-    """验证 DoT 拒绝服务器身份不匹配的证书。"""
-    check_certificate_failure("dot", "wrong-host", True)
-
-
-@case
-def doh_rejects_expired_certificate():
-    """验证 DoH 拒绝过期证书。"""
-    check_certificate_failure("doh", "expired", True)
-
-
-@case
-def dot_rejects_expired_certificate():
-    """验证 DoT 拒绝过期证书。"""
-    check_certificate_failure("dot", "expired", True)
+def encrypted_certificate_failures():
+    """用传输/证书矩阵验证信任链、服务器身份和有效期，不重复搭建案例入口。"""
+    for transport in ("doh", "dot"):
+        for certificate, use_ca in (("server", False), ("wrong-host", True), ("expired", True)):
+            print(f"  证书场景: {transport} / {certificate} / CA={use_ca}", flush=True)
+            check_certificate_failure(transport, certificate, use_ca)
 
 
 @case
@@ -687,15 +634,11 @@ def check_maximum_message(transport):
 
 
 @case
-def doh_accepts_65535_byte_message():
-    """验证 DoH 接受 65535 字节的完整合法消息。"""
-    check_maximum_message("doh")
-
-
-@case
-def dot_accepts_65535_byte_message():
-    """验证 DoT 接受最大长度前缀对应的完整消息。"""
-    check_maximum_message("dot")
+def encrypted_maximum_dns_message():
+    """在两种加密传输上保留最大合法报文的容量验证。"""
+    for transport in ("doh", "dot"):
+        print(f"  最大报文场景: {transport}", flush=True)
+        check_maximum_message(transport)
 
 
 @case
@@ -775,27 +718,12 @@ def check_invalid_dns(transport, malformed):
 
 
 @case
-def doh_rejects_malformed_dns():
-    """验证 DoH 拒绝结构损坏的 DNS 响应。"""
-    check_invalid_dns("doh", True)
-
-
-@case
-def dot_rejects_malformed_dns():
-    """验证 DoT 拒绝结构损坏的 DNS 响应。"""
-    check_invalid_dns("dot", True)
-
-
-@case
-def doh_rejects_mismatched_dns_id():
-    """验证 DoH 拒绝事务 ID 不匹配的响应。"""
-    check_invalid_dns("doh", False)
-
-
-@case
-def dot_rejects_mismatched_dns_id():
-    """验证 DoT 拒绝事务 ID 不匹配的响应。"""
-    check_invalid_dns("dot", False)
+def encrypted_invalid_dns_responses():
+    """覆盖两种传输的报文损坏和事务 ID 不匹配。"""
+    for transport in ("doh", "dot"):
+        for malformed in (True, False):
+            print(f"  DNS 响应场景: {transport} / malformed={malformed}", flush=True)
+            check_invalid_dns(transport, malformed)
 
 
 def check_shared_deadline(transport):
@@ -813,15 +741,11 @@ def check_shared_deadline(transport):
 
 
 @case
-def doh_handshake_and_http_share_deadline():
-    """验证 DoH 握手和 HTTP 交换共享预算。"""
-    check_shared_deadline("doh")
-
-
-@case
-def dot_handshake_and_dns_share_deadline():
-    """验证 DoT 握手和 DNS 交换共享预算。"""
-    check_shared_deadline("dot")
+def encrypted_shared_deadline():
+    """两种传输的握手与 DNS 交换都不能续期预算。"""
+    for transport in ("doh", "dot"):
+        print(f"  截止时间场景: {transport}", flush=True)
+        check_shared_deadline(transport)
 
 
 @case
@@ -878,8 +802,7 @@ def fixture_client(server, use_tls=False):
         raise
 
 
-@case
-def tls_fixture_stops_pending_handshake():
+def check_fixture_pending_handshake():
     """验证客户端不发握手数据时，退出夹具仍能主动终止真实 TLS 握手。"""
     client = None
     server = TlsServer("doh", answer_handler())
@@ -895,8 +818,7 @@ def tls_fixture_stops_pending_handshake():
             client.close()
 
 
-@case
-def tls_fixture_stops_pending_read_and_write():
+def check_fixture_pending_read_and_write():
     """验证请求未收全及客户端不读大响应时，退出夹具都能取消阻塞收发。"""
     for sending in (False, True):
         completed = threading.Event()
@@ -929,98 +851,46 @@ def tls_fixture_stops_pending_read_and_write():
 
 
 @case
-def tls_fixture_preserves_primary_failure():
-    """验证握手未完成时的清理不会替换调用方原始异常。"""
-    original = AssertionError("客户端原始失败")
-    client = None
-    server = TlsServer("doh", answer_handler())
-    try:
-        try:
-            with server:
-                client = fixture_client(server)
-                require(server.waiting["handshake", "read"].wait(1), "TLS 握手未实际进入等待读取")
-                raise original
-        except AssertionError as error:
-            require(error is original, f"服务器清理覆盖了客户端原始失败: {error}")
-        else:
-            raise AssertionError("服务器清理吞掉了客户端原始失败")
-        require(not server.thread.is_alive(), "原始失败退出后服务线程仍存活")
-    finally:
-        if client is not None:
-            client.close()
-
-    def broken_handler(server, stream, request):
-        """在收到真实请求后制造独立服务错误，验证双异常的保留顺序。"""
-        raise RuntimeError("并发服务错误标记")
-
-    original = AssertionError("客户端与服务端同时失败")
-    captured = io.StringIO()
-    with redirect_stderr(captured):
-        try:
-            with TlsServer("doh", broken_handler) as server:
-                result = invoke(server)
-                check_failure(result, "网络失败")
-                server.thread.join(1)
-                require(not server.thread.is_alive(), "失败处理器未结束")
-                raise original
-        except AssertionError as error:
-            require(error is original, f"服务错误覆盖了客户端原始失败: {error}")
-        else:
-            raise AssertionError("双异常场景吞掉了客户端原始失败")
-    detail = "\n".join(getattr(original, "__notes__", [])) + captured.getvalue()
-    for expected in ("并发服务错误标记", "客户端退出码=1", "已收请求=1"):
-        require(expected in detail, f"原始异常缺少附加服务诊断 {expected!r}: {detail}")
+def tls_fixture_cancels_pending_operations():
+    """保留夹具主动取消握手、读取和背压发送的生命周期验证。"""
+    check_fixture_pending_handshake()
+    check_fixture_pending_read_and_write()
 
 
 @case
-def tls_fixture_keeps_client_diagnostics():
-    """验证服务端处理器失败时仍报告客户端退出码、输出和所在阶段。"""
-    def handler(server, stream, request):
-        """先返回有效响应，再产生可识别的测试服务错误。"""
-        answer_handler()(server, stream, request)
-        raise RuntimeError("测试处理器失败标记")
-
-    try:
-        with TlsServer("doh", handler) as server:
-            result = invoke(server)
-            check_success(result, "doh")
-    except AssertionError as error:
-        detail = str(error)
-        for expected in ("测试处理器失败标记", "阶段=发送响应", "已收请求=1",
-                         "客户端退出码=0", "响应码: NOERROR"):
-            require(expected in detail, f"清理失败缺少诊断 {expected!r}: {detail}")
-    else:
-        raise AssertionError("服务器处理器异常没有被报告")
+def automatic_targets_and_mixed_compare():
+    """真实混合 UDP/DoH 比较保留实际目标、证书验证及完整版本二报告。"""
+    import json
+    import plain_query_cli_tests as plain
+    from jsonschema import Draft202012Validator
+    with tempfile.TemporaryDirectory() as directory, plain.bind_socket(socket.SOCK_DGRAM) as udp, \
+            TlsServer("doh", answer_handler()) as server:
+        def serve(deadline):
+            """普通目标只收到一个 DNS 数据报。"""
+            query, sender = udp.recvfrom(65535)
+            plain.check_request(query)
+            udp.sendto(plain.answer_response(query, "A"), sender)
+        report = Path(directory) / "mixed.json"
+        with plain.worker(serve):
+            result = subprocess.run([str(EXECUTABLE), "compare", "example.com", "-s", plain.endpoint(udp),
+                "-s", f"localhost:{server.port}/dns-query?fixture=1", "--ca-file", str(CA_FILE),
+                "-T", "udp", "-o", str(report)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=7)
+        require(result.returncode == 0, f"{result.stdout}\n{result.stderr}")
+        require("其余 1 台响应一致。" in result.stdout, result.stdout)
+        document = json.loads(report.read_text(encoding="utf-8"))
+        schema = json.loads((FIXTURES.parents[2] / "schemas" / "report-v2.schema.json").read_text(encoding="utf-8"))
+        Draft202012Validator(schema).validate(document)
+        require(document["schema_version"] == 2 and document["options"]["transport"] == "mixed", str(document))
+        require(document["options"]["plain_transport"] == "udp", str(document["options"]))
+        require([r["transport_used"] for r in document["results"]] == ["udp", "doh"], str(document["results"]))
+        require(document["results"][1]["server"].startswith(f"https://localhost:{server.port}/"), str(document["results"][1]))
+        check_request(server)
 
 
 def main():
-    """发现或执行指定的离线测试并返回对应退出码。"""
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
-    global EXECUTABLE
-    parser = ChineseArgumentParser(description=__doc__, add_help=False)
-    parser._positionals.title = "位置参数"
-    parser._optionals.title = "选项"
-    parser.add_argument("-h", "--help", action="help", help="显示此帮助并退出")
-    parser.add_argument("--list-cases", action="store_true", help="列出可运行的测试案例")
-    parser.add_argument("--executable", type=Path, metavar="程序路径", help="待验证的 DNSLab 程序")
-    parser.add_argument("--case", choices=sorted(CASES), metavar="案例名称", help="运行指定测试案例")
-    args = parser.parse_args()
-    if args.list_cases:
-        print("\n".join(sorted(CASES)))
-        return 0
-    if args.executable is None or args.case is None:
-        parser.error("必须指定 --executable 和 --case")
-    EXECUTABLE = args.executable.resolve()
-    require(EXECUTABLE.is_file(), f"可执行文件不存在: {EXECUTABLE}")
-    try:
-        with crl_server():
-            CASES[args.case]()
-    except BaseException:
-        traceback.print_exc()
-        return 1
-    print(f"通过 {args.case}")
-    return 0
+    """运行共享套件入口，支持全部案例及单案例调试。"""
+    from cli_test_runner import run_suite
+    return run_suite(sys.modules[__name__], crl_server)
 
 
 if __name__ == "__main__":

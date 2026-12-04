@@ -70,6 +70,10 @@ jobs:
             build/Release/dnslab_tests.exe
             build/Release/dnslab_integration_tests.exe
             build/Release/report-v1.schema.json
+            build/Release/report-v2.schema.json
+            build/Release/diagnosis-v1.schema.json
+            build/Release/diagnostic-profile-v1.schema.json
+            build/Release/trace-v1.schema.json
           if-no-files-found: error
           retention-days: 14
       - name: 保存 Windows 失败日志

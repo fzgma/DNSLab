@@ -1,10 +1,10 @@
 """通过本地回环服务器验证真实比较命令，不访问外部 DNS 服务。
 
-CTest 通过 --list-cases 发现案例，并以 --executable 和 --case 单独执行。
+CTest 使用 --all 运行套件；--list-cases 和 --case 用于单案例调试。
 """
 
 from contextlib import ExitStack
-from pathlib import Path
+import re
 import select
 import socket
 import struct
@@ -20,11 +20,10 @@ import plain_query_cli_tests as plain
 
 EXECUTABLE = None
 CASES = {}
-DIFFERENCE_FIELDS = ("RCODE", "标志", "回答", "权威记录", "附加记录", "TTL")
 
 
 def case(function):
-    """登记一个可由 CTest 独立执行的比较场景。"""
+    """登记一个可单独调试的比较场景。"""
     CASES[function.__name__] = function
     return function
 
@@ -44,51 +43,30 @@ def run_arguments(arguments, expected_code):
 
 
 def invoke(endpoints, *options, expected_code=0):
-    """以重复服务器选项运行比较，并检查逐台输出保持输入顺序。"""
+    """运行比较并核对公共上下文只出现一次。"""
     arguments = ["example.com"]
     for index, endpoint in enumerate(endpoints):
         arguments.extend(("--server" if index % 2 == 0 else "-s", endpoint))
     result = run_arguments([*arguments, *options], expected_code)
     plain.require(f"比较: {len(endpoints)} 台服务器" in result.stdout, result.stdout)
-    plain.require("总耗时:" in result.stdout, result.stdout)
-    last_position = -1
-    for index, endpoint in enumerate(endpoints, start=1):
-        marker = f"服务器 {index}/{len(endpoints)}\n"
-        position = result.stdout.find(marker)
-        plain.require(position > last_position, f"服务器输出缺失或顺序错误: {result.stdout}")
-        last_position = position
-        block = server_output(result, index, len(endpoints))
-        plain.require(f"目标: {endpoint}\n" in block, block)
-        for field in ("传输:", "耗时:", "问题: example.com. IN", "尝试:"):
-            plain.require(field in block, f"服务器 {index} 缺少 {field}: {block}")
+    plain.require("总耗时:" in result.stdout and result.stdout.count("问题:") == 1, result.stdout)
+    plain.require("事务 ID:" not in result.stdout and "尝试:" not in result.stdout, "比较重复显示查询元信息")
     return result
 
 
 def server_output(result, index, count):
-    """取得指定服务器的独立输出，避免其他服务器的结果掩盖缺失字段。"""
-    marker = f"服务器 {index}/{count}\n"
-    plain.require(marker in result.stdout, f"缺少服务器分组: {result.stdout}")
-    block = result.stdout.split(marker, 1)[1]
-    end = f"服务器 {index + 1}/{count}\n" if index < count else "差异摘要:"
-    plain.require(end in block, f"服务器分组缺少结束边界: {result.stdout}")
-    return block.split(end, 1)[0]
+    """定位参照或差异区块；一致目标没有独立区块。"""
+    marker = re.search(rf"^(?:参照服务器: {index} |服务器 {index}/{count} ).*$", result.stdout, re.MULTILINE)
+    plain.require(marker is not None, f"缺少服务器区块 {index}: {result.stdout}")
+    tail = result.stdout[marker.end():]
+    end = re.search(r"^(?:服务器 \d+/\d+ |其余 \d+ 台|有效响应不足)", tail, re.MULTILINE)
+    return marker.group() + tail[:end.start() if end else len(tail)]
 
 
 def summary(result, successes, count):
-    """取得摘要并核对成功数，确保失败项没有被计为有效响应。"""
-    plain.require("差异摘要:" in result.stdout, result.stdout)
-    text = result.stdout.split("差异摘要:", 1)[1]
-    plain.require(f"成功响应: {successes}/{count}" in text, text)
-    return text
-
-
-def check_difference(result, index, *different):
-    """独立断言摘要中的六项差异，防止只命中某个宽泛错误词。"""
-    expected = ", ".join(
-        f"{field}={'不同' if field in different else ('未发现差异' if field == 'TTL' else '相同')}"
-        for field in DIFFERENCE_FIELDS
-    )
-    plain.require(f"服务器 {index} 与参照: {expected}" in result.stdout, result.stdout)
+    """核对成功计数，不以重复查询输出作为依据。"""
+    plain.require(f"成功响应: {successes}/{count}" in result.stdout, result.stdout)
+    return result.stdout
 
 
 def record(owner, record_type, data, ttl=60):
@@ -139,43 +117,46 @@ def exchange_udp(replies, *options, expected_code=0, delays=None):
 
 
 @case
-def compare_two_servers_default_same():
-    """验证默认 A 和自动模式的双服务器查询及完整一致摘要。"""
-    result, endpoints = exchange_udp([a_response, a_response])
-    for index in (1, 2):
-        block = server_output(result, index, 2)
-        for expected in ("传输: udp", "响应码: NOERROR (0)", "尝试: 1",
-                         "example.com. 60 IN A 192.0.2.10"):
-            plain.require(expected in block, block)
-    text = summary(result, 2, 2)
+def compare_answer_and_metadata_matrix():
+    """一次比较覆盖相同答案、内容、TTL、顺序/大小写及记录区差异。"""
+    alias = b"\x05alias" + plain.QUESTION_NAME
+    upper_owner = b"\x07EXAMPLE\x03COM\x00"
+    upper_alias = b"\x05ALIAS" + upper_owner
+
+    def reply(query, *, changed_address=False, changed_ttl=False, reordered=False, metadata=False):
+        """从同一基准构造彼此独立的差异，确保摘要不串项。"""
+        owner = upper_owner if reordered else b"\xc0\x0c"
+        target = upper_alias if reordered else alias
+        answers = [record(owner, 5, target),
+                   record(target, 1, socket.inet_pton(socket.AF_INET, "192.0.2.20" if changed_address else "192.0.2.10"),
+                          ttl=300 if changed_ttl else 60)]
+        if reordered:
+            answers.reverse()
+        nameserver = (b"\x03ns2" if metadata else b"\x03ns1") + plain.QUESTION_NAME
+        result = bytearray(plain.response(query, answers,
+            [record(b"\xc0\x0c", 2, nameserver)],
+            [record(nameserver, 1, socket.inet_pton(socket.AF_INET, "192.0.2.53"))]))
+        if metadata:
+            result[2] |= 0x04
+        return bytes(result)
+
+    result, endpoints = exchange_udp([reply, reply,
+        lambda q: reply(q, changed_address=True), lambda q: reply(q, changed_ttl=True),
+        lambda q: reply(q, reordered=True), lambda q: reply(q, metadata=True)])
+    text = summary(result, 6, 6)
     plain.require(f"参照服务器: 1 {endpoints[0]}" in text, text)
-    plain.require("服务器 2: 与参照响应一致。" in text, text)
-    plain.require("=不同" not in text, text)
-
-
-@case
-def compare_three_servers_different_answers():
-    """验证三台服务器均保留回答，并分别与首个成功响应比较。"""
-    result, _ = exchange_udp([
-        a_response,
-        lambda query: a_response(query, "192.0.2.20"),
-        a_response,
-    ], "-T", "udp")
-    for index, address in ((1, "192.0.2.10"), (2, "192.0.2.20"), (3, "192.0.2.10")):
-        plain.require(f"IN A {address}" in server_output(result, index, 3), result.stdout)
-    text = summary(result, 3, 3)
-    check_difference(result, 2, "回答")
-    plain.require("服务器 3: 与参照响应一致。" in text, text)
-
-
-@case
-def compare_ttl_only_difference():
-    """验证仅 TTL 改变时不将相同记录内容误判为回答差异。"""
-    result, _ = exchange_udp([a_response, lambda query: a_response(query, ttl=300)])
-    plain.require("example.com. 60 IN A 192.0.2.10" in server_output(result, 1, 2), result.stdout)
-    plain.require("example.com. 300 IN A 192.0.2.10" in server_output(result, 2, 2), result.stdout)
-    summary(result, 2, 2)
-    check_difference(result, 2, "TTL")
+    for index in (2, 5):
+        plain.require(endpoints[index - 1] not in text, "一致目标仍被单独显示")
+    plain.require("其余 2 台响应一致。" in text, text)
+    changed = server_output(result, 3, 6)
+    plain.require("- alias.example.com. 60 IN A 192.0.2.10" in changed and
+                  "+ alias.example.com. 60 IN A 192.0.2.20" in changed, changed)
+    plain.require("CNAME" not in changed and "权威记录" not in changed and "TTL:" not in changed, changed)
+    ttl = server_output(result, 4, 6)
+    plain.require("TTL: 60 → 300" in ttl and "CNAME" not in ttl and "  + " not in ttl and "  - " not in ttl, ttl)
+    metadata = server_output(result, 6, 6)
+    plain.require("标志 AA: 0 → 1" in metadata and "权威记录:" in metadata and "附加记录:" in metadata, metadata)
+    plain.require("回答:" not in metadata and "标志 RA" not in metadata, metadata)
 
 
 @case
@@ -186,61 +167,9 @@ def compare_rcode_only_difference():
         lambda query: plain.response(query, rcode=3),
     ])
     plain.require("响应码: SERVFAIL (2)" in server_output(result, 1, 2), result.stdout)
-    plain.require("响应码: NXDOMAIN (3)" in server_output(result, 2, 2), result.stdout)
-    for index in (1, 2):
-        plain.require("回答: 0" in server_output(result, index, 2), result.stdout)
+    second = server_output(result, 2, 2)
+    plain.require("响应码: SERVFAIL (2) → NXDOMAIN (3)" in second and "回答:" not in second, second)
     summary(result, 2, 2)
-    check_difference(result, 2, "RCODE")
-
-
-@case
-def compare_record_order_and_name_case():
-    """验证回答重排及记录所有者、名称数据的 ASCII 大小写不制造差异。"""
-    alias = b"\x05alias" + plain.QUESTION_NAME
-    upper_owner = b"\x07EXAMPLE\x03COM\x00"
-    upper_alias = b"\x05ALIAS" + upper_owner
-    address = socket.inet_pton(socket.AF_INET, "192.0.2.10")
-
-    def first(query):
-        """按名称记录在先的顺序发送小写回答。"""
-        return plain.response(query, [record(b"\xc0\x0c", 5, alias), record(alias, 1, address)])
-
-    def second(query):
-        """反转记录顺序并改变所有者和目标名称的大小写。"""
-        return plain.response(query, [record(upper_alias, 1, address), record(upper_owner, 5, upper_alias)])
-
-    result, _ = exchange_udp([first, second])
-    plain.require("example.com. 60 IN CNAME alias.example.com." in server_output(result, 1, 2),
-                  result.stdout)
-    plain.require("EXAMPLE.COM. 60 IN CNAME ALIAS.EXAMPLE.COM." in server_output(result, 2, 2),
-                  result.stdout)
-    text = summary(result, 2, 2)
-    plain.require("服务器 2: 与参照响应一致。" in text, text)
-    plain.require("=不同" not in text, text)
-
-
-@case
-def compare_sections_and_flags():
-    """验证权威、附加记录与标志差异独立展示且不污染相同回答。"""
-    def reply(query, changed=False):
-        """构造相同回答及不同权威和附加记录，第二份同时设置权威标志。"""
-        nameserver = (b"\x03ns2" if changed else b"\x03ns1") + plain.QUESTION_NAME
-        answer = record(b"\xc0\x0c", 1, socket.inet_pton(socket.AF_INET, "192.0.2.10"))
-        authority = record(b"\xc0\x0c", 2, nameserver)
-        additional = record(nameserver, 1, socket.inet_pton(socket.AF_INET, "192.0.2.53"))
-        packet = bytearray(plain.response(query, [answer], [authority], [additional]))
-        if changed:
-            packet[2] |= 0x04
-        return bytes(packet)
-
-    result, _ = exchange_udp([reply, lambda query: reply(query, changed=True)])
-    for index, name in ((1, "ns1"), (2, "ns2")):
-        block = server_output(result, index, 2)
-        for expected in ("回答: 1", "权威记录: 1", "附加记录: 1",
-                         f"{name}.example.com. 60 IN A 192.0.2.53"):
-            plain.require(expected in block, block)
-    summary(result, 2, 2)
-    check_difference(result, 2, "标志", "权威记录", "附加记录")
 
 
 @case
@@ -252,15 +181,13 @@ def compare_timeout_preserves_later_results_and_budget():
     )
     plain.require("查询失败: 查询超时" in result.stderr, result.stderr)
     failed = server_output(result, 1, 3)
-    plain.require("查询超时" in failed and "响应码:" not in failed, failed)
-    for index in (2, 3):
-        block = server_output(result, index, 3)
-        plain.require("响应码: NOERROR (0)" in block, block)
-        plain.require("example.com. 60 IN A 192.0.2.10" in block, block)
+    plain.require("响应码:" not in failed, failed)
+    block = server_output(result, 2, 3)
+    plain.require("响应码: NOERROR (0)" in block and "example.com. 60 IN A 192.0.2.10" in block, block)
+    plain.require(endpoints[2] not in result.stdout, "后续一致响应仍展开")
     text = summary(result, 2, 3)
     plain.require(f"参照服务器: 2 {endpoints[1]}" in text, text)
-    plain.require("服务器 1: 查询失败，未参与响应差异比较。" in text, text)
-    plain.require("服务器 3: 与参照响应一致。" in text, text)
+    plain.require("其余 1 台响应一致。" in text, text)
 
 
 @case
@@ -276,7 +203,7 @@ def compare_failed_responses_are_not_empty_answers():
         result, _ = exchange_udp([mismatched, final_reply], "--timeout-ms", "150", expected_code=1)
         plain.require("查询失败: 响应无效: 事务 ID 不匹配" in result.stderr, result.stderr)
         first = server_output(result, 1, 2)
-        plain.require("已忽略=1" in first and "响应码:" not in first, first)
+        plain.require("响应码:" not in first, first)
         if successes:
             plain.require("example.com. 60 IN A 192.0.2.10" in server_output(result, 2, 2), result.stdout)
         else:
@@ -310,14 +237,14 @@ def compare_tcp_aaaa():
             result = invoke([plain.endpoint(server) for server in servers], "-T", "tcp", "-t", "aAaA")
         for index, packets in enumerate(requests, start=1):
             plain.require(len(packets) == 1, "每台 TCP 服务器必须只执行一次查询")
-            block = server_output(result, index, 2)
-            for expected in ("传输: tcp", "尝试: 1", "问题: example.com. IN AAAA",
-                             "example.com. 60 IN AAAA 2001:db8::10"):
-                plain.require(expected in block, block)
+        plain.require("（tcp，" in server_output(result, 1, 2), result.stdout)
+        plain.require("问题: example.com. IN AAAA" in result.stdout and
+                      "example.com. 60 IN AAAA 2001:db8::10" in result.stdout, result.stdout)
+        plain.require(plain.endpoint(servers[1]) not in result.stdout, "一致 TCP 目标仍显示")
         readable, _, _ = select.select(servers, [], [], 0)
         plain.require(not readable, "比较向 TCP 服务器重复建立了连接")
     text = summary(result, 2, 2)
-    plain.require("服务器 2: 与参照响应一致。" in text, text)
+    plain.require("其余 1 台响应一致。" in text, text)
 
 
 @case
@@ -352,14 +279,12 @@ def compare_auto_fallback():
             plain.require(len(requests) == 2 and requests[0] == requests[1],
                           "同一服务器回退必须复用 UDP 请求与事务 ID")
             first_block = server_output(result, 1, 2)
-            for expected in ("传输: tcp", "尝试: 2", "1. udp", "2. tcp", "TC=1", "TC=0"):
-                plain.require(expected in first_block, first_block)
-            second_block = server_output(result, 2, 2)
-            plain.require("传输: udp" in second_block and "尝试: 1" in second_block, second_block)
+            plain.require("（tcp，" in first_block, first_block)
+            plain.require(plain.endpoint(second_udp) not in result.stdout, "仅传输不同也重复显示了一致响应")
             readable, _, _ = select.select([first_udp, second_udp, tcp], [], [], 0)
             plain.require(not readable, "自动模式发生额外请求或多次回退")
     text = summary(result, 2, 2)
-    plain.require("服务器 2: 与参照响应一致。" in text, text)
+    plain.require("其余 1 台响应一致。" in text, text)
 
 
 def reject_without_network(argument_sets, expected_detail=None):
@@ -394,10 +319,13 @@ def compare_invalid_arguments_send_nothing():
         yield [*base, "extra.example"]
         yield ["example.com", "-s", first, second]
         yield ["123", "-s", first, "-s", second]
-        yield [*base, "-s", "invalid.example"]
+        yield [*base, "-s", "223.5.5.999"]
         yield [*base, "-s", "127.0.0.1:0"]
+        yield [*base, "-s", "dns.example:65536"]
+        yield [*base, "-s", "dns.example", "--ca-file", "missing-ca.pem"]
+        yield [*base, "-s", "dns.example", "-s", "https://DNS.EXAMPLE:443/dns-query"]
         for options in (
-            ("--unknown",), ("--doh", "https://localhost/dns-query"),
+            ("--unknown",), ("--server", "http://localhost/dns-query"),
             ("--dot", "localhost"), ("--ca-file", "unused.pem"),
             ("--output", ""), ("--force",),
             ("--type", "MX"), ("--transport", "UDP"), ("--timeout-ms", "99"),
@@ -425,27 +353,9 @@ def compare_duplicate_endpoints_send_nothing():
 
 
 def main():
-    """列出或执行指定的离线比较案例，并使用 UTF-8 展示结果。"""
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
-    global EXECUTABLE
-    parser = plain.ChineseArgumentParser(description=__doc__, add_help=False)
-    parser._positionals.title = "位置参数"
-    parser._optionals.title = "选项"
-    parser.add_argument("-h", "--help", action="help", help="显示此帮助并退出")
-    parser.add_argument("--list-cases", action="store_true", help="列出可运行的测试案例")
-    parser.add_argument("--executable", type=Path, metavar="程序路径", help="待验证的 DNSLab 程序")
-    parser.add_argument("--case", choices=sorted(CASES), metavar="案例名称", help="运行指定测试案例")
-    args = parser.parse_args()
-    if args.list_cases:
-        print("\n".join(sorted(CASES)))
-        return 0
-    if args.executable is None or args.case is None:
-        parser.error("除 --list-cases 外，必须指定 --executable 和 --case")
-    EXECUTABLE = str(args.executable.resolve())
-    CASES[args.case]()
-    print(f"通过 {args.case}")
-    return 0
+    """运行共享套件入口，支持全部案例及单案例调试。"""
+    from cli_test_runner import run_suite
+    return run_suite(sys.modules[__name__])
 
 
 if __name__ == "__main__":

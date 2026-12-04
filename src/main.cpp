@@ -4,6 +4,8 @@
 #include "app/encrypted_query.hpp"
 #include "app/query.hpp"
 #include "cli/output.hpp"
+#include "cli/diagnose.hpp"
+#include "cli/trace.hpp"
 #include "dns/name_codec.hpp"
 #include "net/deadline.hpp"
 #include "net/encrypted_transport.hpp"
@@ -90,40 +92,6 @@ int query_exit_code(const dnslab::app::QueryError& error) {
     return 1;
 }
 
-/// 将全量比较预检失败转换为中文参数错误，不启动任何服务器查询。
-int compare_argument_error(const dnslab::app::CompareError& error) {
-    using dnslab::app::CompareErrorCode;
-    std::string message;
-    switch (error.code) {
-    case CompareErrorCode::TooFewServers:
-        message = "compare 至少需要两个不同的 --server 端点。";
-        break;
-    case CompareErrorCode::DuplicateEndpoint:
-        message = "compare 不接受规范化后相同的服务器端点。";
-        break;
-    case CompareErrorCode::InvalidMode:
-        message = "--transport 只能为 auto、udp 或 tcp。";
-        break;
-    case CompareErrorCode::InvalidTimeout:
-        message = "--timeout-ms 的取值范围为 100–30000。";
-        break;
-    case CompareErrorCode::InvalidEndpoint:
-        message = "普通 DNS 的 IP 服务器端点无效。";
-        break;
-    case CompareErrorCode::Encode:
-        message = "比较查询无法编码。";
-        if (error.encode_error) {
-            message += std::format("（错误码 {}，标签索引 {}）",
-                static_cast<int>(error.encode_error->code), error.encode_error->label_index);
-        }
-        break;
-    }
-    if (error.input_index) {
-        message += std::format("服务器序号为 {}。", *error.input_index + 1);
-    }
-    return argument_error(message);
-}
-
 /// 将文件保存阶段转换为中文诊断。
 std::string_view report_operation_name(dnslab::report::WriteOperation operation) {
     using dnslab::report::WriteOperation;
@@ -158,8 +126,7 @@ int save_report(const dnslab::report::Context& context, std::string_view path, b
 }
 
 /// 统一普通和加密查询的终端输出、报告保存及退出码优先级。
-template <typename Result>
-int finish_query(const std::expected<Result, dnslab::app::QueryError>& result,
+int finish_query(const std::expected<dnslab::app::TargetSuccess, dnslab::app::QueryError>& result,
                  std::string_view server, const dnslab::report::Context& context,
                  std::string_view output_path, bool overwrite) {
     using namespace dnslab;
@@ -173,51 +140,46 @@ int finish_query(const std::expected<Result, dnslab::app::QueryError>& result,
     if (output_path.empty()) {
         return exit_code;
     }
-    return save_report(context, output_path, overwrite,
-        result ? result->elapsed : result.error().elapsed, [&] {
+    const auto elapsed = result ? std::visit([](const auto& value) { return value.elapsed; }, *result) : result.error().elapsed;
+    return save_report(context, output_path, overwrite, elapsed, [&] {
             auto item = result ? report::make_result(*result) : report::make_failure(server, result.error());
             return nlohmann::json::array({std::move(item)});
         }, exit_code);
 }
 
-/// 校验全部服务器后执行比较，展示每项结果并按内部错误优先的规则返回退出码。
+/// 识别并完整预检混合目标后比较，普通传输和私有 CA 分别应用于对应目标。
 int run_comparison(const dnslab::dns::DnsQuestion& question,
                    std::span<const std::string> server_inputs,
                    dnslab::app::TransportMode mode, std::chrono::milliseconds budget,
-                   dnslab::report::Context context, std::string_view output_path, bool overwrite) {
+                   dnslab::report::Context context, std::string_view output_path, bool overwrite,
+                   bool explicit_transport, bool explicit_ca) {
     using namespace dnslab;
-    if (server_inputs.size() < 2) {
-        return argument_error("compare 至少需要两个不同的 --server 端点。");
-    }
-    std::vector<std::string_view> inputs;
-    inputs.reserve(server_inputs.size());
-    for (const auto& server : server_inputs) {
-        inputs.emplace_back(server);
-    }
-    // 先解析完整列表并按地址字节与端口去重，后面的无效输入不能让前面的目标先收到请求。
-    const auto servers = net::parse_unique_endpoints(inputs);
-    if (!servers) {
-        const auto& error = servers.error();
-        if (error.first_duplicate_index) {
-            return argument_error(std::format("第 {} 个服务器与第 {} 个服务器重复。",
-                error.input_index + 1, *error.first_duplicate_index + 1));
+    std::vector<app::QueryTarget> targets;
+    bool has_plain = false, has_encrypted = false;
+    for (std::size_t index = 0; index < server_inputs.size(); ++index) {
+        auto endpoint = net::parse_server_endpoint(server_inputs[index]);
+        if (!endpoint) {
+            return argument_error(std::format("第 {} 个服务器地址无效，字节偏移为 {}。", index + 1, endpoint.error().offset));
         }
-        return argument_error(std::format("第 {} 个 IP 服务器地址无效，字节偏移为 {}。",
-            error.input_index + 1, error.error.offset));
+        const bool encrypted = std::holds_alternative<net::EncryptedEndpoint>(*endpoint);
+        has_plain = has_plain || !encrypted;
+        has_encrypted = has_encrypted || encrypted;
+        targets.push_back({std::to_string(index + 1), std::move(*endpoint), mode, {encrypted ? context.ca_file : ""}});
     }
+    if (explicit_transport && !has_plain && has_encrypted) { return argument_error("--transport 只适用于普通 DNS 目标。"); }
+    if (explicit_ca && (!has_encrypted || context.ca_file.empty())) {
+        return argument_error("--ca-file 须指定非空路径，且至少有一个 DoH 目标。");
+    }
+    context.plain_transport = context.transport;
+    if (has_encrypted) { context.transport = "mixed"; }
     context.started_at = std::chrono::system_clock::now();
-    const auto result = app::compare_servers(question, *servers, mode, budget);
-    if (!result) {
-        return compare_argument_error(result.error());
-    }
+    const auto result = app::compare_targets(question, targets, budget);
+    if (!result) { return argument_error(result.error()); }
     cli::print_comparison(stdout, stderr, *result);
     int exit_code = 0;
     for (const auto& entry : result->entries) {
         if (!entry.outcome) {
-            if (query_exit_code(entry.outcome.error()) == 3) {
-                exit_code = 3;
-                break;
-            }
+            if (query_exit_code(entry.outcome.error()) == 3) { exit_code = 3; break; }
             exit_code = 1;
         }
     }
@@ -228,9 +190,18 @@ int run_comparison(const dnslab::dns::DnsQuestion& question,
     return exit_code;
 }
 
+/// 新版 CLI11 自动重排页脚；保留 JSON 缩进和示例换行，兼容旧版默认行为。
+template <typename Formatter>
+void preserve_help_footer(Formatter& formatter) {
+    if constexpr (requires { formatter.enable_footer_formatting(false); }) {
+        formatter.enable_footer_formatting(false);
+    }
+}
+
 /// 中文化帮助模板和默认选项说明，并让后续子命令继承相同配置。
 void localize_help(CLI::App& command) {
     const auto formatter = command.get_formatter();
+    preserve_help_footer(*formatter);
     for (const auto& [key, value] : {
              std::pair{"Usage", "用法"}, {"OPTIONS", "选项"}, {"POSITIONALS", "位置参数"},
              {"SUBCOMMAND", "命令"}, {"SUBCOMMANDS", "命令"}, {"REQUIRED", "必填"},
@@ -254,9 +225,15 @@ int run(int argc, char* argv[]) {
     query->group("命令");
     // CLI11 在复制选项默认分组前创建继承的帮助项，因此这里重建以应用中文分组。
     query->set_help_flag("-h,--help", "显示帮助并退出");
+    query->footer(R"(示例:
+  dnslab query example.com -s 223.5.5.5
+  dnslab query example.com -s 223.5.5.5:5353
+  dnslab query example.com -s dns.alidns.com:8443
+  dnslab query example.com --dot dns.alidns.com:853
+IP 默认 UDP 53，截断后回退 TCP；域名默认 DoH 443，补 https:// 与 /dns-query。
+IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使用 [IPv6]:port。)");
     std::string name;
     std::string server_text;
-    std::string doh_text;
     std::string dot_text;
     std::string type_text{"A"};
     std::string transport_text{"auto"};
@@ -268,15 +245,13 @@ int run(int argc, char* argv[]) {
     single_value(query->add_option("名称", name, "DNS 域名；根名称使用 '.'"))
         ->type_name("域名")->required();
     auto* server_option = single_value(query->add_option(
-        "-s,--server", server_text, "普通 DNS 的 IP 地址与可选端口，默认端口为 53"))->type_name("地址");
-    auto* doh_option = single_value(query->add_option(
-        "--doh", doh_text, "DoH 地址，缺省补 https:// 和 /dns-query"))->type_name("HTTPS地址");
+        "-s,--server", server_text, "IP[:端口] 使用普通 DNS；域名或 HTTPS 地址使用 DoH"))->type_name("地址");
     auto* dot_option = single_value(query->add_option(
         "--dot", dot_text, "DoT 服务器的主机名或 IP，默认端口为 853"))->type_name("主机[:端口]");
     single_value(query->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
         ->type_name("A|AAAA")->default_str("A");
     auto* transport_option = single_value(query->add_option(
-        "-T,--transport", transport_text, "普通 DNS 的传输方式，仅与 --server 配合使用"))
+        "-T,--transport", transport_text, "仅用于 IP 目标：auto 允许 UDP 截断后回退 TCP"))
         ->type_name("auto|udp|tcp")->default_str("auto");
     single_value(query->add_option("--timeout-ms", timeout_text, "整个查询的超时预算，单位为毫秒"))
         ->type_name("100..30000")->default_str("1500");
@@ -288,26 +263,90 @@ int run(int argc, char* argv[]) {
     auto* query_force = query->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
         ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
 
-    auto* compare = command.add_subcommand("compare", "依次查询多个普通 DNS 服务器并展示响应差异");
+    auto* compare = command.add_subcommand("compare", "比较多个 DNS 服务器，仅显示参照结果和不同项");
     compare->group("命令");
     compare->set_help_flag("-h,--help", "显示帮助并退出");
+    compare->footer("以首个成功响应为参照，一致服务器省略；+ 为新增，- 为缺失，~ 为 TTL 变化。-o 保存全部查询证据。");
     std::vector<std::string> compare_servers;
     // 顶层只允许一个子命令，共用查询参数不会合并两种命令的输入。
     single_value(compare->add_option("名称", name, "DNS 域名；根名称使用 '.'"))
         ->type_name("域名")->required();
     // 容器选项默认可吞并连续参数；显式限制每次只取一个值，重复选项的值则全部保留。
-    compare->add_option("-s,--server", compare_servers, "普通 DNS 的 IP 端点，重复指定至少两个不同端点")
+    compare->add_option("-s,--server", compare_servers, "IP、域名或 HTTPS 地址，重复指定至少两个不同目标")
         ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)
         ->type_name("地址");
     single_value(compare->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
         ->type_name("A|AAAA")->default_str("A");
-    single_value(compare->add_option("-T,--transport", transport_text, "每台服务器的普通 DNS 传输方式"))
+    auto* compare_transport_option = single_value(compare->add_option("-T,--transport", transport_text, "仅影响 IP 目标，DoH 始终使用 HTTPS"))
         ->type_name("auto|udp|tcp")->default_str("auto");
     single_value(compare->add_option("--timeout-ms", timeout_text, "每台服务器独立的查询总预算，单位为毫秒"))
         ->type_name("100..30000")->default_str("1500");
+    auto* compare_ca_option = single_value(compare->add_option("--ca-file", ca_file, "所有 DoH 目标使用的 PEM CA 文件"))->type_name("PEM文件");
     auto* compare_output = single_value(compare->add_option(
         "-o,--output", output_path, "保存全部服务器的 JSON 报告，默认拒绝覆盖已有文件"))->type_name("路径");
     auto* compare_force = compare->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
+        ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
+
+    auto* diagnose = command.add_subcommand("diagnose", "比较多种 DNS 服务器的答案，显示分组、差异和失败");
+    diagnose->group("命令");
+    diagnose->set_help_flag("-h,--help", "显示帮助并退出");
+    std::string profile_path;
+    single_value(diagnose->add_option("名称", name, "DNS 域名；根名称使用 '.'"))
+        ->type_name("域名")->required();
+    single_value(diagnose->add_option("--profile", profile_path, "读取待比较服务器列表，格式见下方示例"))
+        ->type_name("文件")->required();
+    single_value(diagnose->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
+        ->type_name("A|AAAA")->default_str("A");
+    single_value(diagnose->add_option("--timeout-ms", timeout_text, "每目标独立的查询总预算，单位为毫秒"))
+        ->type_name("100..30000")->default_str("1500");
+    auto* diagnose_output = single_value(diagnose->add_option(
+        "-o,--output", output_path, "保存诊断 JSON 报告，默认拒绝覆盖已有文件"))->type_name("路径");
+    auto* diagnose_force = diagnose->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
+        ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
+    diagnose->footer(R"(示例:
+  dnslab diagnose example.com --profile resolvers.json
+  dnslab diagnose example.com --profile resolvers.json -t AAAA -o diagnosis.json
+
+先创建 resolvers.json（至少两个目标）:
+{
+  "version": 1,
+  "targets": [
+    {"id": "plain", "transport": "udp", "server": "1.1.1.1"},
+    {"id": "https", "transport": "doh", "server": "cloudflare-dns.com"}
+  ]
+}
+
+每个目标包含 id（唯一名称）、transport（传输）和 server（服务器）。
+  auto / udp / tcp: server 为 IP，可带端口；auto 允许截断后回退 TCP。
+  doh: server 为 HTTPS 地址，可省略 https:// 和 /dns-query。
+  dot: server 为主机名或 IP，可带端口，默认 853。
+加密目标可加 "ca_file": "ca.pem" 使用私有 CA；所有相对路径基于当前目录。
+
+结果按响应码和答案分组，TTL 差异单独列出；分组不代表答案正确性。
+完整配置示例: examples/resolvers.json；完整规则: docs/cli.md。)");
+
+    auto* trace = command.add_subcommand("trace", "从根逐级追踪委派、NS 地址依赖和 CNAME 到权威响应");
+    trace->group("命令");
+    trace->set_help_flag("-h,--help", "显示帮助并退出");
+    cli::TraceInputs trace_inputs;
+    trace->add_flag("-v,--verbose", trace_inputs.verbose, "显示每跳完整响应、尝试记录及地址来源");
+    trace->footer("默认每跳一行并显示最终答案；使用 --verbose 展开过程，-o trace.json 保存完整证据。");
+    single_value(trace->add_option("名称", name, "DNS 域名；根名称使用 '.'"))->type_name("域名")->required();
+    single_value(trace->add_option("-t,--type", type_text, "追踪的记录类型"))->type_name("A|AAAA")->default_str("A");
+    trace->add_option("--root", trace_inputs.roots, "起始根 IP 端点，可重复；默认使用内置根提示")
+        ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)->type_name("地址");
+    single_value(trace->add_option("--timeout-ms", timeout_text, "每次 DNS 事务预算，UDP/TCP 共用"))
+        ->type_name("100..30000")->default_str("1500");
+    single_value(trace->add_option("--total-timeout-ms", trace_inputs.total_timeout, "全程预算，含所有跳转和 NS 地址解析"))
+        ->type_name("100..30000")->default_str("15000");
+    single_value(trace->add_option("--max-queries", trace_inputs.max_queries, "全程 DNS 事务次数上限，回退属于同一事务"))
+        ->type_name("1..512")->default_str("128");
+    single_value(trace->add_option("--max-depth", trace_inputs.max_depth, "委派、别名及地址依赖的深度上限"))
+        ->type_name("1..64")->default_str("32");
+    single_value(trace->add_option("--authority-port", trace_inputs.authority_port, "发现的权威服务器端口，可用于本地实验"))
+        ->type_name("1..65535")->default_str("53");
+    auto* trace_output = single_value(trace->add_option("-o,--output", output_path, "保存完整追踪 JSON 报告"))->type_name("路径");
+    auto* trace_force = trace->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
         ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
 
     try {
@@ -324,39 +363,29 @@ int run(int argc, char* argv[]) {
         return 0;
     } catch (const CLI::ParseError& error) {
         // 解析器只提供错误类别；提示由应用生成，避免第三方英文泄漏到终端。
-        return argument_error(std::format("{}（解析错误码 {}）请使用 --help、query --help 或 compare --help 查看用法。",
+        return argument_error(std::format("{}（解析错误码 {}）请使用 --help 或对应子命令 --help 查看用法。",
                                            parse_error_reason(error.get_exit_code()),
                                            error.get_exit_code()));
     }
-    if (!query->parsed() && !compare->parsed()) {
+    if (!query->parsed() && !compare->parsed() && !diagnose->parsed() && !trace->parsed()) {
         std::print("{}", command.help());
         return 0;
     }
-    if ((query_output->count() != 0 || compare_output->count() != 0) && output_path.empty()) {
+    if ((query_output->count() != 0 || compare_output->count() != 0 || diagnose_output->count() != 0 || trace_output->count() != 0) && output_path.empty()) {
         return argument_error("--output 必须指定非空文件路径。");
     }
-    if ((query_force->count() != 0 || compare_force->count() != 0) && output_path.empty()) {
+    if ((query_force->count() != 0 || compare_force->count() != 0 || diagnose_force->count() != 0 || trace_force->count() != 0) && output_path.empty()) {
         return argument_error("--force 必须与 --output 配合使用。");
     }
     if (output_path.find('\0') != std::string::npos) {
         return argument_error("--output 路径不能包含 NUL。");
     }
 
-    const bool encrypted = query->parsed() && server_option->count() == 0;
     if (query->parsed()) {
-        const auto targets = server_option->count() + doh_option->count() + dot_option->count();
-        if (targets != 1) {
-            return argument_error("query 必须且只能指定 --server、--doh、--dot 中的一项。");
+        if (server_option->count() + dot_option->count() != 1) {
+            return argument_error("query 必须且只能指定 --server 或 --dot 中的一项。");
         }
-        if (encrypted && transport_option->count() != 0) {
-            return argument_error("--transport 只能与 --server 配合使用。");
-        }
-        if (!encrypted && ca_option->count() != 0) {
-            return argument_error("--ca-file 只能与 --doh 或 --dot 配合使用。");
-        }
-        if (ca_option->count() != 0 && ca_file.empty()) {
-            return argument_error("--ca-file 必须指定可读的 PEM 文件。");
-        }
+        if (ca_option->count() != 0 && ca_file.empty()) { return argument_error("--ca-file 必须指定可读的 PEM 文件。"); }
     }
 
     type_text = ascii_upper(std::move(type_text));
@@ -387,38 +416,40 @@ int run(int argc, char* argv[]) {
     report::Context report_context{std::string{version}, compare->parsed() ? "compare" : "query",
         question, transport_text, *budget, ca_file};
 
-    if (compare->parsed()) {
-        return run_comparison(question, compare_servers, mode, *budget,
-                              std::move(report_context), output_path, overwrite);
-    }
-    if (!encrypted) {
-        const auto server = net::parse_endpoint(server_text);
-        if (!server) {
-            return argument_error(std::format("IP 服务器地址无效，字节偏移为 {}。",
-                                               server.error().offset));
-        }
-        report_context.started_at = std::chrono::system_clock::now();
-        const auto result = app::query_server(question, *server, mode, *budget);
-        return finish_query(result, net::format_endpoint(*server), report_context, output_path, overwrite);
+    if (trace->parsed()) {
+        return cli::run_trace(std::move(report_context), trace_inputs, output_path, overwrite);
     }
 
-    const bool doh = doh_option->count() != 0;
-    const auto server = doh ? net::parse_doh_endpoint(doh_text) : net::parse_dot_endpoint(dot_text);
-    if (!server) {
-        return argument_error(std::format("{}无效，字节偏移为 {}。",
-                                           doh ? "HTTPS 地址" : "TLS 服务器地址",
-                                           server.error().offset));
+    if (diagnose->parsed()) {
+        report_context.command = "diagnose";
+        return cli::run_diagnosis(std::move(report_context), profile_path, output_path, overwrite);
     }
-    const net::TlsOptions tls{ca_file};
-    const auto valid_tls = net::validate_tls_options(tls);
-    if (!valid_tls) {
-        return argument_error("--ca-file 必须是可读、非空且具有证书边界的 PEM 文件。");
+
+    if (compare->parsed()) {
+        return run_comparison(question, compare_servers, mode, *budget,
+                              std::move(report_context), output_path, overwrite, compare_transport_option->count() != 0, compare_ca_option->count() != 0);
     }
-    // 加密查询始终交给严格校验证书的用例；失败不能切换到普通 DNS。
-    report_context.transport = doh ? "doh" : "dot";
+    app::QueryTarget target{"query", net::Endpoint{}, mode, {}};
+    if (dot_option->count() != 0) {
+        const auto endpoint = net::parse_dot_endpoint(dot_text);
+        if (!endpoint) { return argument_error(std::format("TLS 服务器地址无效，字节偏移为 {}。", endpoint.error().offset)); }
+        target.endpoint = *endpoint;
+    } else {
+        auto endpoint = net::parse_server_endpoint(server_text);
+        if (!endpoint) { return argument_error(std::format("服务器地址无效，字节偏移为 {}。", endpoint.error().offset)); }
+        target.endpoint = std::move(*endpoint);
+    }
+    const bool encrypted = std::holds_alternative<net::EncryptedEndpoint>(target.endpoint);
+    if (encrypted && transport_option->count() != 0) { return argument_error("--transport 只适用于普通 DNS 的 IP 目标。"); }
+    if (!encrypted && ca_option->count() != 0) { return argument_error("--ca-file 只能用于 DoH 或 DoT 目标。"); }
+    if (encrypted) {
+        target.tls.ca_file = ca_file;
+        if (!net::validate_tls_options(target.tls)) { return argument_error("--ca-file 必须是可读、非空且具有证书边界的 PEM 文件。"); }
+    }
+    report_context.transport = app::target_transport(target);
     report_context.started_at = std::chrono::system_clock::now();
-    const auto result = app::query_encrypted(question, *server, *budget, tls);
-    return finish_query(result, server->address, report_context, output_path, overwrite);
+    const auto result = app::query_target(question, target, *budget);
+    return finish_query(result, app::target_address(target), report_context, output_path, overwrite);
 }
 
 /// 尽力输出内部错误，避免错误流失效时再次抛出而中止退出码处理。

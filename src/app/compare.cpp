@@ -1,6 +1,7 @@
 #include "app/compare.hpp"
 
 #include "dns/wire_codec.hpp"
+#include "dns/byte_utils.hpp"
 #include "net/deadline.hpp"
 
 #include <algorithm>
@@ -33,6 +34,7 @@ struct RecordKey {
     std::uint16_t rr_class;
     std::size_t data_kind;
     std::vector<std::string> target;
+    std::vector<std::string> mailbox;
     dns::Packet bytes;
 
     /// 按规范化名称、类型、类别及完整数据排序，不把 TTL 纳入记录身份。
@@ -42,13 +44,19 @@ struct RecordKey {
 /// 将已解析记录转为稳定比较键，名称数据折叠大小写，其他数据逐字节保留。
 RecordKey record_key(const dns::ResourceRecord& record) {
     RecordKey key{normalized_labels(record.owner), record.type, record.rr_class,
-                  record.rdata.index(), {}, {}};
+                  record.rdata.index(), {}, {}, {}};
     if (const auto* address = std::get_if<dns::AData>(&record.rdata)) {
         key.bytes.assign(address->address.begin(), address->address.end());
     } else if (const auto* address6 = std::get_if<dns::AaaaData>(&record.rdata)) {
         key.bytes.assign(address6->address.begin(), address6->address.end());
     } else if (const auto* target = std::get_if<dns::NameData>(&record.rdata)) {
         key.target = normalized_labels(target->name);
+    } else if (const auto* soa = std::get_if<dns::SoaData>(&record.rdata)) {
+        key.target = normalized_labels(soa->primary);
+        key.mailbox = normalized_labels(soa->mailbox);
+        for (const auto value : {soa->serial, soa->refresh, soa->retry, soa->expire, soa->minimum}) {
+            dns::append_u32_be(key.bytes, value);
+        }
     } else {
         key.bytes = std::get<dns::OpaqueData>(record.rdata).bytes;
     }
@@ -148,6 +156,43 @@ validate_inputs(const dns::DnsQuestion& question, std::span<const net::Endpoint>
 
 } // 匿名命名空间
 
+/// 按同一记录身份匹配多重集合，先抵消相同 TTL，再配对剩余实例。
+RecordDifferences compare_records(std::span<const dns::ResourceRecord> first,
+                                  std::span<const dns::ResourceRecord> second) {
+    using Records = std::vector<const dns::ResourceRecord*>;
+    std::map<RecordKey, std::pair<Records, Records>> groups;
+    for (const auto& record : first) { groups[record_key(record)].first.push_back(&record); }
+    for (const auto& record : second) { groups[record_key(record)].second.push_back(&record); }
+    RecordDifferences differences;
+    for (auto& [key, pair] : groups) {
+        (void)key;
+        auto& [left, right] = pair;
+        const auto ttl = [](const auto* record) { return record->ttl; };
+        std::ranges::sort(left, {}, ttl);
+        std::ranges::sort(right, {}, ttl);
+        Records unmatched_left, unmatched_right;
+        std::size_t i = 0, j = 0;
+        while (i < left.size() && j < right.size()) {
+            if (left[i]->ttl == right[j]->ttl) { ++i; ++j; }
+            else if (left[i]->ttl < right[j]->ttl) { unmatched_left.push_back(left[i++]); }
+            else { unmatched_right.push_back(right[j++]); }
+        }
+        unmatched_left.insert(unmatched_left.end(), left.begin() + static_cast<std::ptrdiff_t>(i), left.end());
+        unmatched_right.insert(unmatched_right.end(), right.begin() + static_cast<std::ptrdiff_t>(j), right.end());
+        const auto matched = std::min(unmatched_left.size(), unmatched_right.size());
+        for (std::size_t index = 0; index < matched; ++index) {
+            differences.ttl.push_back({*unmatched_left[index], unmatched_right[index]->ttl});
+        }
+        for (std::size_t index = matched; index < unmatched_left.size(); ++index) {
+            differences.removed.push_back(*unmatched_left[index]);
+        }
+        for (std::size_t index = matched; index < unmatched_right.size(); ++index) {
+            differences.added.push_back(*unmatched_right[index]);
+        }
+    }
+    return differences;
+}
+
 /// 汇总状态、各记录区和 TTL 的差异标志。
 bool ResponseDifferences::any() const noexcept {
     return rcode || flags || answers || authority || additional || ttl;
@@ -169,6 +214,45 @@ compare_servers(const dns::DnsQuestion& question, std::span<const net::Endpoint>
         result.entries.push_back(CompareEntry{server, query_server(question, server, mode, budget)});
     }
     result.elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started_at);
+    return result;
+}
+
+/// 校验完整目标列表及 CA 后执行混合比较，单项失败保留并继续。
+std::expected<TargetComparison, std::string>
+compare_targets(const dns::DnsQuestion& question, std::span<const QueryTarget> targets,
+                std::chrono::milliseconds budget) {
+    if (targets.size() < 2) { return std::unexpected("compare 至少需要两个不同的 --server 目标。"); }
+    if (budget < std::chrono::milliseconds{100} || budget > std::chrono::milliseconds{30000} ||
+        !dns::encode_query(question, 0)) { return std::unexpected("比较问题或超时预算无效。"); }
+    for (std::size_t index = 0; index < targets.size(); ++index) {
+        const auto& target = targets[index];
+        if (target.mode != TransportMode::Auto && target.mode != TransportMode::Udp && target.mode != TransportMode::Tcp) {
+            return std::unexpected("普通 DNS 的传输方式无效。");
+        }
+        if (const auto* plain = std::get_if<net::Endpoint>(&target.endpoint)) {
+            if (plain->port == 0 || plain->address.valueless_by_exception() || !target.tls.ca_file.empty()) {
+                return std::unexpected("普通 DNS 端点或 CA 设置无效。");
+            }
+        } else {
+            const auto& endpoint = std::get<net::EncryptedEndpoint>(target.endpoint);
+            if (endpoint.transport != net::EncryptedTransport::Doh && endpoint.transport != net::EncryptedTransport::Dot) {
+                return std::unexpected("加密目标传输方式无效。");
+            }
+            const auto parsed = endpoint.transport == net::EncryptedTransport::Doh ? net::parse_doh_endpoint(endpoint.address) :
+                                                                                   net::parse_dot_endpoint(endpoint.address);
+            if (!parsed || *parsed != endpoint) { return std::unexpected("加密目标地址无效。"); }
+            if (!net::validate_tls_options(target.tls)) { return std::unexpected("--ca-file 必须是可读、非空的 PEM 证书文件。"); }
+        }
+        for (std::size_t previous = 0; previous < index; ++previous) {
+            if (targets[previous].endpoint == target.endpoint) {
+                return std::unexpected("compare 不接受规范化后重复的目标。");
+            }
+        }
+    }
+    const auto started = Clock::now();
+    TargetComparison result{question, {}, {}};
+    for (const auto& target : targets) { result.entries.push_back({target, query_target(question, target, budget)}); }
+    result.elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started);
     return result;
 }
 

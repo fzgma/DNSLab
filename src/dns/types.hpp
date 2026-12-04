@@ -97,7 +97,17 @@ struct OpaqueData {
     Packet bytes;
 };
 
-using RData = std::variant<AData, AaaaData, NameData, OpaqueData>;
+struct SoaData {
+    DnsName primary;
+    DnsName mailbox;
+    std::uint32_t serial{};
+    std::uint32_t refresh{};
+    std::uint32_t retry{};
+    std::uint32_t expire{};
+    std::uint32_t minimum{};
+};
+
+using RData = std::variant<AData, AaaaData, NameData, OpaqueData, SoaData>;
 
 struct ResourceRecord {
     DnsName owner;
@@ -105,6 +115,8 @@ struct ResourceRecord {
     std::uint16_t rr_class{};
     std::uint32_t ttl{};
     RData rdata;
+    // NS/SOA 的原始 RDATA 供旧版报告契约保留原先的不透明表示。
+    Packet wire_rdata{};
 };
 
 struct DnsMessage {

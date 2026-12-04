@@ -73,13 +73,15 @@ for dnslab_program in "${dnslab_programs[@]}"; do
     ldd "$dnslab_build/$dnslab_program"
 done
 test -f "$dnslab_build/dnslab-test-metadata.cmake"
-test -f "$dnslab_build/test-support/Catch.cmake"
-test -f "$dnslab_build/test-support/CatchAddTests.cmake"
 test -f "$dnslab_build/report-v1.schema.json"
+test -f "$dnslab_build/report-v2.schema.json"
+test -f "$dnslab_build/diagnosis-v1.schema.json"
+test -f "$dnslab_build/diagnostic-profile-v1.schema.json"
+test -f "$dnslab_build/trace-v1.schema.json"
 (
     cd "$dnslab_build"
-    sha256sum "${dnslab_programs[@]}" dnslab-test-metadata.cmake report-v1.schema.json test-support/* > SHA256SUMS
+    sha256sum "${dnslab_programs[@]}" dnslab-test-metadata.cmake report-v1.schema.json report-v2.schema.json diagnosis-v1.schema.json diagnostic-profile-v1.schema.json trace-v1.schema.json > SHA256SUMS
     tar -czf dnslab-linux-x86_64.tar.gz \
-        "${dnslab_programs[@]}" dnslab-test-metadata.cmake report-v1.schema.json test-support SHA256SUMS
+        "${dnslab_programs[@]}" dnslab-test-metadata.cmake report-v1.schema.json report-v2.schema.json diagnosis-v1.schema.json diagnostic-profile-v1.schema.json trace-v1.schema.json SHA256SUMS
     sha256sum dnslab-linux-x86_64.tar.gz
 )

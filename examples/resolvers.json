@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "targets": [
+    {"id": "cloudflare-udp", "transport": "udp", "server": "1.1.1.1"},
+    {"id": "cloudflare-tcp", "transport": "tcp", "server": "1.1.1.1"},
+    {"id": "cloudflare-doh", "transport": "doh", "server": "https://cloudflare-dns.com/dns-query"},
+    {"id": "google-dot", "transport": "dot", "server": "dns.google"}
+  ]
+}

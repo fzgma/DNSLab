@@ -77,4 +77,11 @@ query_server(const dns::DnsQuestion& question, const net::Endpoint& server,
              std::chrono::milliseconds budget = std::chrono::milliseconds{1500},
              std::optional<std::uint16_t> transaction_id = std::nullopt);
 
+/// 在调用方的绝对截止时间内查询，允许不足 100 ms 的剩余时间及非递归请求。
+[[nodiscard]] std::expected<QueryResult, QueryError>
+query_server_until(const dns::DnsQuestion& question, const net::Endpoint& server,
+                   TransportMode mode, const net::Deadline& deadline,
+                   bool recursion_desired = false,
+                   std::optional<std::uint16_t> transaction_id = std::nullopt);
+
 } // 命名空间 dnslab::app

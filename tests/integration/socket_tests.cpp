@@ -158,21 +158,15 @@ TEST_CASE("默认套接字无效且可重复关闭", "[socket]") {
     CHECK(socket.native_handle() == invalid);
 }
 
-TEST_CASE("IPv4 UDP 套接字具有请求的类型与配置", "[socket]") {
-    check_family_and_type(IpFamily::V4, SocketTransport::Udp);
+TEST_CASE("套接字地址族与传输配置矩阵", "[socket]") {
+    for (const auto family : {IpFamily::V4, IpFamily::V6}) {
+        for (const auto transport : {SocketTransport::Udp, SocketTransport::Tcp}) {
+            CAPTURE(static_cast<int>(family), static_cast<int>(transport));
+            check_family_and_type(family, transport);
+        }
+    }
 }
 
-TEST_CASE("IPv4 TCP 套接字具有请求的类型与配置", "[socket]") {
-    check_family_and_type(IpFamily::V4, SocketTransport::Tcp);
-}
-
-TEST_CASE("IPv6 UDP 套接字具有请求的类型与配置", "[socket]") {
-    check_family_and_type(IpFamily::V6, SocketTransport::Udp);
-}
-
-TEST_CASE("IPv6 TCP 套接字具有请求的类型与配置", "[socket]") {
-    check_family_and_type(IpFamily::V6, SocketTransport::Tcp);
-}
 
 TEST_CASE("关闭套接字释放句柄且重复关闭无副作用", "[socket]") {
     auto runtime_guard = open_socket(IpFamily::V4, SocketTransport::Udp);

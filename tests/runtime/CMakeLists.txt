@@ -23,13 +23,6 @@ foreach(variable DNSLAB_EXPECTED_VERSION DNSLAB_CLI_FILENAME DNSLAB_UNIT_FILENAM
     endif()
 endforeach()
 
-foreach(module Catch.cmake CatchAddTests.cmake)
-    if(NOT EXISTS "${DNSLAB_BUILD_DIR}/test-support/${module}")
-        message(FATAL_ERROR "缺少运行时测试发现脚本：test-support/${module}")
-    endif()
-endforeach()
-list(PREPEND CMAKE_MODULE_PATH "${DNSLAB_BUILD_DIR}/test-support")
-
 # 将已有可执行文件导入为测试目标，不生成或重新编译程序。
 function(import_test_program target filename)
     set(program "${DNSLAB_BUILD_DIR}/${filename}")

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/query.hpp"
+#include "app/query_target.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -39,6 +40,17 @@ struct CompareResult {
     std::chrono::microseconds elapsed;
 };
 
+struct TargetComparison {
+    dns::DnsQuestion question;
+    std::vector<TargetEntry> entries;
+    std::chrono::microseconds elapsed{};
+};
+
+/// 完整预检混合目标后逐台查询，保留每台成功/失败及独立预算。
+[[nodiscard]] std::expected<TargetComparison, std::string>
+compare_targets(const dns::DnsQuestion& question, std::span<const QueryTarget> targets,
+                std::chrono::milliseconds budget);
+
 struct ResponseDifferences {
     bool rcode{};
     bool flags{}; // 标志差异不重复包含低四位 RCODE。
@@ -50,6 +62,21 @@ struct ResponseDifferences {
     /// 判断是否存在任意响应差异。
     [[nodiscard]] bool any() const noexcept;
 };
+
+struct TtlChange {
+    dns::ResourceRecord record;
+    std::uint32_t new_ttl;
+};
+
+struct RecordDifferences {
+    std::vector<dns::ResourceRecord> removed;
+    std::vector<dns::ResourceRecord> added;
+    std::vector<TtlChange> ttl;
+};
+
+/// 抵消完全一致的记录，返回增删及同身份记录的 TTL 变化，保留重复次数。
+[[nodiscard]] RecordDifferences compare_records(std::span<const dns::ResourceRecord> first,
+                                               std::span<const dns::ResourceRecord> second);
 
 /// 全量预检后按输入顺序串行查询，每台使用独立预算且单台失败不取消后续查询。
 [[nodiscard]] std::expected<CompareResult, CompareError>

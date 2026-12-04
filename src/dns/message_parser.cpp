@@ -101,8 +101,8 @@ parse_record(std::span<const std::byte> packet, std::size_t& cursor) {
         AaaaData address{};
         std::copy(bytes.begin(), bytes.end(), address.address.begin());
         rdata = address;
-    } else if (*type == 5) {
-        // CNAME 可跨字段引用名称，但原路径消费长度必须与 RDLENGTH 完全相同。
+    } else if (*type == 5 || *type == 2) {
+        // CNAME/NS 可跨字段引用名称，但原路径消费长度必须与 RDLENGTH 完全相同。
         auto name = decode_name(packet, rdata_start);
         if (!name) {
             return std::unexpected(name.error());
@@ -112,13 +112,40 @@ parse_record(std::span<const std::byte> packet, std::size_t& cursor) {
                 DnsParseErrorCode::RdataLengthMismatch, rdata_start});
         }
         rdata = NameData{std::move(name->name)};
+    } else if (*type == 6) {
+        auto position = rdata_start;
+        const auto end = rdata_start + *rdlength;
+        // 名称可引用整包的较早位置，但原路径不得借用 RDATA 后面的字节。
+        const auto read_name = [&]() -> std::expected<DnsName, DnsParseError> {
+            if (position == end) {
+                return std::unexpected(DnsParseError{DnsParseErrorCode::RdataLengthMismatch, position});
+            }
+            auto name = decode_name(packet, position);
+            if (!name) { return std::unexpected(name.error()); }
+            if (name->consumed > end - position) {
+                return std::unexpected(DnsParseError{DnsParseErrorCode::RdataLengthMismatch, position});
+            }
+            position += name->consumed;
+            return std::move(name->name);
+        };
+        auto primary = read_name();
+        if (!primary) { return std::unexpected(primary.error()); }
+        auto mailbox = read_name();
+        if (!mailbox) { return std::unexpected(mailbox.error()); }
+        if (end - position != 20) {
+            return std::unexpected(DnsParseError{DnsParseErrorCode::RdataLengthMismatch, position});
+        }
+        rdata = SoaData{std::move(*primary), std::move(*mailbox),
+            *read_u32_be(packet, position), *read_u32_be(packet, position + 4),
+            *read_u32_be(packet, position + 8), *read_u32_be(packet, position + 12),
+            *read_u32_be(packet, position + 16)};
     } else {
         rdata = OpaqueData{Packet{bytes.begin(), bytes.end()}};
     }
 
     cursor += *rdlength;
     return ResourceRecord{std::move(owner->name), *type, *rr_class, *ttl,
-                          std::move(rdata)};
+                          std::move(rdata), (*type == 2 || *type == 6) ? Packet(bytes.begin(), bytes.end()) : Packet{}};
 }
 
 /// 逐条读取指定记录区，只有新条目恰好缺失于报文末尾时报告计数不符。

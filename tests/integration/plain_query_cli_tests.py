@@ -1,11 +1,9 @@
 """使用 Python 标准库与本地回环服务器验证真实查询命令。
 
-CTest 通过 --list-cases 发现案例，并以 --executable 和 --case 单独执行。
+CTest 使用 --all 运行套件；--list-cases 和 --case 用于单案例调试。
 """
 
-import argparse
 from contextlib import contextmanager
-from pathlib import Path
 import select
 import socket
 import struct
@@ -13,6 +11,8 @@ import subprocess
 import sys
 import threading
 import time
+
+sys.dont_write_bytecode = True
 import traceback
 
 
@@ -21,27 +21,11 @@ CASES = {}
 QUESTION_NAME = b"\x07example\x03com\x00"
 
 
-class ChineseArgumentParser(argparse.ArgumentParser):
-    """为测试入口提供中文帮助和参数错误。"""
-
-    def format_usage(self):
-        """将标准用法提示的前缀显示为中文。"""
-        return super().format_usage().replace("usage: ", "用法: ", 1)
-
-    def format_help(self):
-        """将完整帮助中的用法前缀显示为中文。"""
-        return super().format_help().replace("usage: ", "用法: ", 1)
-
-    def error(self, message):
-        """用中文报告无效参数，保留调用方提供的中文原因。"""
-        detail = message if message == "除 --list-cases 外，必须指定 --executable 和 --case" else \
-            "命令行参数无效，请使用 --help 查看用法"
-        self.print_usage(sys.stderr)
-        self.exit(2, f"参数错误: {detail}\n")
+from cli_test_runner import ChineseArgumentParser
 
 
 def case(function):
-    """登记一个可由 CTest 单独运行的测试场景。"""
+    """登记一个可单独调试的测试场景。"""
     CASES[function.__name__] = function
     return function
 
@@ -321,27 +305,9 @@ def plain_invalid_inputs_do_not_use_the_network():
 
 
 def main():
-    """发现或执行指定的离线测试并返回对应退出码。"""
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
-    global EXECUTABLE
-    parser = ChineseArgumentParser(description=__doc__, add_help=False)
-    parser._positionals.title = "位置参数"
-    parser._optionals.title = "选项"
-    parser.add_argument("-h", "--help", action="help", help="显示此帮助并退出")
-    parser.add_argument("--list-cases", action="store_true", help="列出可运行的测试案例")
-    parser.add_argument("--executable", type=Path, metavar="程序路径", help="待验证的 DNSLab 程序")
-    parser.add_argument("--case", choices=sorted(CASES), metavar="案例名称", help="运行指定测试案例")
-    args = parser.parse_args()
-    if args.list_cases:
-        print("\n".join(sorted(CASES)))
-        return 0
-    if args.executable is None or args.case is None:
-        parser.error("除 --list-cases 外，必须指定 --executable 和 --case")
-    EXECUTABLE = str(args.executable.resolve())
-    CASES[args.case]()
-    print(f"通过 {args.case}")
-    return 0
+    """运行共享套件入口，支持全部案例及单案例调试。"""
+    from cli_test_runner import run_suite
+    return run_suite(sys.modules[__name__])
 
 
 if __name__ == "__main__":

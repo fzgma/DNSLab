@@ -121,6 +121,7 @@ add_library(dnslab_core STATIC
     src/dns/query_encoder.cpp
     src/dns/message_parser.cpp
     src/net/endpoint.cpp
+    src/net/server_endpoint.cpp
     src/net/socket.cpp
     src/net/deadline.cpp
     src/net/udp.cpp
@@ -128,7 +129,10 @@ add_library(dnslab_core STATIC
     src/net/encrypted_transport.cpp
     src/app/response_validator.cpp
     src/app/query.cpp
+    src/app/query_target.cpp
     src/app/compare.cpp
+    src/app/diagnose.cpp
+    src/app/trace.cpp
     src/app/udp_query.cpp
     src/app/encrypted_query.cpp
     src/report/report.cpp
@@ -147,13 +151,17 @@ if(WIN32)
 endif()
 
 configure_file(cmake/version.hpp.in generated/dnslab/version.hpp @ONLY)
-add_executable(dnslab src/main.cpp src/cli/output.cpp)
+add_executable(dnslab src/main.cpp src/cli/output.cpp src/cli/diagnose.cpp src/cli/trace.cpp)
 target_include_directories(dnslab PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(dnslab PRIVATE dnslab_core CLI11::CLI11)
 
 # 随可执行文件交付与本次构建一致的报告结构说明，兼容单配置和多配置生成器。
 file(GENERATE OUTPUT "$<TARGET_FILE_DIR:dnslab>/report-v1.schema.json"
     INPUT "${CMAKE_CURRENT_SOURCE_DIR}/schemas/report-v1.schema.json")
+foreach(schema report-v2.schema.json diagnosis-v1.schema.json diagnostic-profile-v1.schema.json trace-v1.schema.json)
+    file(GENERATE OUTPUT "$<TARGET_FILE_DIR:dnslab>/${schema}"
+        INPUT "${CMAKE_CURRENT_SOURCE_DIR}/schemas/${schema}")
+endforeach()
 
 # 为指定目标启用当前编译器对应的严格警告。
 function(dnslab_enable_warnings target)
@@ -187,6 +195,8 @@ if(BUILD_TESTING)
         tests/unit/encrypted_endpoint_tests.cpp
         tests/unit/deadline_tests.cpp
         tests/unit/compare_tests.cpp
+        tests/unit/diagnose_tests.cpp
+        tests/unit/trace_tests.cpp
         tests/unit/report_tests.cpp
         tests/unit/response_validator_tests.cpp)
     target_link_libraries(dnslab_tests PRIVATE dnslab_core Catch2::Catch2 CLI11::CLI11)
@@ -195,8 +205,8 @@ if(BUILD_TESTING)
     # 这些用例需要系统套接字和回环网络，按运行条件与纯内存单元测试分开。
     add_executable(dnslab_integration_tests
         tests/main.cpp
-        tests/unit/socket_tests.cpp
-        tests/unit/udp_tests.cpp
+        tests/integration/socket_tests.cpp
+        tests/integration/udp_transport_tests.cpp
         tests/integration/udp_query_tests.cpp
         tests/integration/tcp_transport_tests.cpp
         tests/integration/tcp_query_tests.cpp
@@ -215,16 +225,7 @@ if(BUILD_TESTING)
     include(cmake/DNSLabTests.cmake)
     dnslab_register_tests(dnslab dnslab_tests dnslab_integration_tests "${PROJECT_VERSION}")
 
-    # 将同一套测试发现脚本随程序交付，运行环境无需再安装 Catch2 或编译器。
-    find_file(dnslab_catch_module NAMES Catch.cmake
-        PATHS ${CMAKE_MODULE_PATH} "${Catch2_DIR}"
-        NO_DEFAULT_PATH NO_CACHE REQUIRED)
-    get_filename_component(dnslab_catch_directory "${dnslab_catch_module}" DIRECTORY)
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-support")
-    foreach(module Catch.cmake CatchAddTests.cmake)
-        configure_file("${dnslab_catch_directory}/${module}"
-            "${CMAKE_CURRENT_BINARY_DIR}/test-support/${module}" COPYONLY)
-    endforeach()
+    # 运行环境直接调用测试程序，无需 Catch2 的 CMake 发现脚本或编译器。
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dnslab-test-metadata.cmake" CONTENT
 "set(DNSLAB_EXPECTED_VERSION \"${PROJECT_VERSION}\")
 set(DNSLAB_CLI_FILENAME \"$<TARGET_FILE_NAME:dnslab>\")

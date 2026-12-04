@@ -141,6 +141,20 @@ std::expected<QueryResult, QueryError>
 query_server(const dns::DnsQuestion& question, const net::Endpoint& server,
              TransportMode mode, std::chrono::milliseconds budget,
              std::optional<std::uint16_t> transaction_id) {
+    if (mode != TransportMode::Auto && mode != TransportMode::Udp && mode != TransportMode::Tcp) {
+        return std::unexpected(QueryError{QueryErrorCode::InvalidMode});
+    }
+    if (budget < std::chrono::milliseconds{100} || budget > std::chrono::milliseconds{30000}) {
+        return std::unexpected(QueryError{QueryErrorCode::InvalidTimeout});
+    }
+    return query_server_until(question, server, mode, net::Deadline::after(budget), true, transaction_id);
+}
+
+/// 执行共享绝对预算的事务，回退复用同一报文、ID 和递归标志。
+std::expected<QueryResult, QueryError>
+query_server_until(const dns::DnsQuestion& question, const net::Endpoint& server,
+                   TransportMode mode, const net::Deadline& deadline,
+                   bool recursion_desired, std::optional<std::uint16_t> transaction_id) {
     switch (mode) {
     case TransportMode::Auto:
     case TransportMode::Udp:
@@ -149,18 +163,13 @@ query_server(const dns::DnsQuestion& question, const net::Endpoint& server,
     default:
         return std::unexpected(QueryError{QueryErrorCode::InvalidMode});
     }
-    if (budget < std::chrono::milliseconds{100} ||
-        budget > std::chrono::milliseconds{30000}) {
-        return std::unexpected(QueryError{QueryErrorCode::InvalidTimeout});
-    }
     if (server.port == 0) {
         return std::unexpected(QueryError{QueryErrorCode::InvalidEndpoint});
     }
 
     const auto started_at = Clock::now();
-    const auto deadline = net::Deadline::after(budget, started_at);
     auto id = transaction_id.value_or(0);
-    auto packet = dns::encode_query(question, id);
+    auto packet = dns::encode_query(question, id, recursion_desired);
     if (!packet) {
         return std::unexpected(QueryError{
             QueryErrorCode::Encode, packet.error(), elapsed_since(started_at)});
