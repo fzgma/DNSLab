@@ -4,7 +4,7 @@
 
 ## 支持范围
 
-DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较响应、诊断解析差异并追踪委派链。当前支持 A/AAAA/MX/TXT、UDP/TCP、DoH/DoT、`compare`、`diagnose`、`trace` 和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较、诊断和追踪功能使用当前源码构建。
+DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较响应、诊断解析差异并追踪委派链。当前支持 A/AAAA/MX/TXT、UDP/TCP、DoH/DoT、`compare`、`diagnose`、`trace`、交互模式和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较、诊断和追踪功能使用当前源码构建。
 
 ## 命令与选项
 
@@ -30,7 +30,50 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 | `--help` / `-h` | 顶层或子命令帮助 |
 | `--version` / `-V` | 顶层版本 |
 
-`query` 要求一个名称，并从 `--server`、`--dot` 中选一。`compare` 重复 `-s` 指定至少两个不同目标，支持普通 DNS 与 DoH 混合；DoT 保持独立查询入口。其他带值选项重复指定报错。加密单次查询显式指定 `--transport auto` 也报错；混合比较的 `-T` 仅影响其中 IP 目标，全为 DoH 时拒绝显式 `-T`。`compare --ca-file` 应用于全部 DoH 目标，没有 DoH 时拒绝。无参数显示帮助。
+`query` 要求一个名称，并从 `--server`、`--dot` 中选一。`compare` 重复 `-s` 指定至少两个不同目标，支持普通 DNS 与 DoH 混合；DoT 保持独立查询入口。其他带值选项重复指定报错。加密单次查询显式指定 `--transport auto` 也报错；混合比较的 `-T` 仅影响其中 IP 目标，全为 DoH 时拒绝显式 `-T`。`compare --ca-file` 应用于全部 DoH 目标，没有 DoH 时拒绝。无参数且输入、输出均为终端时进入交互模式；重定向时显示帮助。
+
+## 交互模式
+
+使用 `.\dnslab interactive` 进入，或在终端中直接运行 `.\dnslab`。会话仅保存在内存中，初始记录类型 A、超时 1500 毫秒，服务器需要先设置。
+
+```text
+dns> server 223.5.5.5
+dns> example.com
+dns> type AAAA
+dns> example.com
+dns> server dns.alidns.com
+dns> query example.com -t A
+dns> compare example.com -s 223.5.5.5 -s dns.alidns.com
+dns> show
+dns> exit
+```
+
+| 命令 | 用途 |
+| --- | --- |
+| `<域名> [查询选项]` | 使用当前设置查询，等同于 `query <域名>` |
+| `server <地址>` | 校验并设置普通 DNS / DoH 服务器，规则与 `-s` 相同 |
+| `type A\|AAAA\|MX\|TXT` | 设置默认记录类型，忽略大小写 |
+| `timeout <毫秒>` | 设置默认预算，范围 100–30000 |
+| `show` | 显示当前服务器、类型与超时 |
+| `help [命令]` | 显示会话帮助或现有命令帮助 |
+| `exit` | 退出会话 |
+
+`query`、`compare`、`diagnose`、`trace` 支持原有选项，包括 `--dot` 和报告保存。会话的类型和超时适用于四种命令，服务器仅作为 query 的默认目标；行内选项临时覆盖，不修改会话。compare 仍需显式提供服务器，diagnose 仍需配置文件，trace 使用根提示或显式根地址。
+
+参数按空白分隔；单引号或双引号可包住带空格的路径，反斜线始终按字面保留，不支持 shell 转义、变量展开或外部命令。参数或查询失败后仍可继续，无效设置不覆盖原值。EOF 正常退出；会话正常退出码为 0，不沿用最后一次查询的错误码。脚本需要逐次退出码时使用单次命令。显式 `interactive` 支持 UTF-8 管道输入，此时不输出提示符。
+
+终端编辑支持：
+
+| 按键 | 行为 |
+| --- | --- |
+| ↑ / ↓ | 浏览最近 200 条会话历史，向下回到末尾恢复草稿；历史不写入磁盘 |
+| ← / →、Home / End | 移动游标，支持中文输入和删除；长输入水平滚动 |
+| Backspace / Delete | 删除游标前 / 后字符 |
+| Tab | 补全命令、当前命令选项、记录类型、传输及配置/CA/报告路径；有歧义时显示候选 |
+| Ctrl+C | 编辑时清空当前行；查询时取消整条 query / compare / diagnose / trace，保留会话设置并返回提示符 |
+| Ctrl+D / Ctrl+Z | 空行时退出 |
+
+取消不会继续比较后续服务器或追踪其他分支，也不会把取消结果保存为完整报告。重定向输入按普通 UTF-8 文本读取，不解释方向键和 Tab。
 
 ## 输入规则
 
@@ -71,7 +114,7 @@ IPv4 必须四段十进制，地址段拒绝多位前导零。裸 IPv6 整体作
 
 MX 显示优先级和交换机名称，例如 `10 mail.example.com.`，支持压缩名称与 `0 .` 的 Null MX 表示。TXT 按同一条记录中的字符串分段加引号显示；空分段保留，控制字节与非 ASCII 字节用三位十进制转义，双引号和反斜线加反斜线转义。不同 TXT 记录不合并。
 
-MX 比较忽略交换机名称的 ASCII 大小写，保留优先级差异；TXT 比较区分字节大小写和分段边界，TTL 仍独立比较。query、compare、diagnose、trace 均支持新增类型。JSON 报告版本与记录表示保持不变，Schema 仅扩展允许的查询类型；MX/TXT 记录以 `rdata_kind=opaque` 保存完整 RDATA 长度和十六进制字节，包括压缩名称指针及 TXT 长度字节。
+MX 比较忽略交换机名称的 ASCII 大小写，保留优先级差异；TXT 比较区分字节大小写和分段边界，TTL 仍独立比较。query、compare、diagnose、trace 和交互模式均支持新增类型。JSON 报告版本与记录表示保持不变，Schema 仅扩展允许的查询类型；MX/TXT 记录以 `rdata_kind=opaque` 保存完整 RDATA 长度和十六进制字节，包括压缩名称指针及 TXT 长度字节。
 
 ## 查询与比较行为
 

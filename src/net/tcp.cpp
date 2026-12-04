@@ -1,3 +1,4 @@
+#include "net/cancellation.hpp"
 #include "net/tcp.hpp"
 #include "net/native_socket.hpp"
 #include "net/udp.hpp"
@@ -36,6 +37,7 @@ std::expected<void, NetworkError>
 finish_connect(NativeSocket handle, const Deadline& deadline) {
     constexpr auto operation = NetworkOperation::Connect;
     for (;;) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -43,9 +45,9 @@ finish_connect(NativeSocket handle, const Deadline& deadline) {
         if (remaining == 0) {
             return std::unexpected(timed_out(operation));
         }
-        const int milliseconds = static_cast<int>(std::min(
+        const int milliseconds = cancellable_wait(static_cast<int>(std::min(
             remaining, static_cast<std::chrono::milliseconds::rep>(
-                           (std::numeric_limits<int>::max)())));
+                           (std::numeric_limits<int>::max)()))));
 #if defined(_WIN32)
         fd_set writable;
         fd_set exceptional;
@@ -64,6 +66,7 @@ finish_connect(NativeSocket handle, const Deadline& deadline) {
         const int result = ::poll(&descriptor, 1, milliseconds);
 #endif
         const int error = result < 0 ? last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -95,6 +98,7 @@ finish_connect(NativeSocket handle, const Deadline& deadline) {
                                          &socket_error, &length);
 #endif
         const int check_error = checked < 0 ? last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -125,6 +129,7 @@ connect_socket(Socket& socket, const Endpoint& destination, const Deadline& dead
     if (!socket.valid() || destination.port == 0) {
         return std::unexpected(invalid_argument(operation));
     }
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timed_out(operation));
     }
@@ -134,6 +139,7 @@ connect_socket(Socket& socket, const Endpoint& destination, const Deadline& dead
                                  reinterpret_cast<const sockaddr*>(&address.storage),
                                  address.length);
     const int error = result < 0 ? last_error() : 0;
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timed_out(operation));
     }
@@ -153,11 +159,13 @@ send_all(Socket& socket, std::span<const std::byte> bytes, const Deadline& deadl
     if (!socket.valid()) {
         return std::unexpected(invalid_argument(operation));
     }
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timed_out(operation));
     }
     const auto handle = static_cast<NativeSocket>(socket.native_handle());
     while (!bytes.empty()) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -171,6 +179,7 @@ send_all(Socket& socket, std::span<const std::byte> bytes, const Deadline& deadl
         const auto sent = ::send(handle, bytes.data(), length, MSG_NOSIGNAL);
 #endif
         const int error = sent < 0 ? last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -204,11 +213,13 @@ receive_exact(Socket& socket, std::span<std::byte> bytes, const Deadline& deadli
     if (!socket.valid()) {
         return std::unexpected(invalid_argument(operation));
     }
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timed_out(operation));
     }
     const auto handle = static_cast<NativeSocket>(socket.native_handle());
     while (!bytes.empty()) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -221,6 +232,7 @@ receive_exact(Socket& socket, std::span<std::byte> bytes, const Deadline& deadli
         const auto received = ::recv(handle, bytes.data(), length, 0);
 #endif
         const int error = received < 0 ? last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }

@@ -749,6 +749,43 @@ def encrypted_shared_deadline():
 
 
 @case
+def interactive_encrypted_queries_and_cancellation():
+    """在真实终端验证 DoH/DoT 的正常收发、取消响应等待和取消后的连接恢复。"""
+    from terminal_fixture import TerminalProcess
+    with TerminalProcess(EXECUTABLE) as terminal, tempfile.TemporaryDirectory(prefix="dnslab-cancel-") as directory:
+        terminal.expect("dns>")
+        for transport in ("doh", "dot"):
+            for cancel in (False, True, False):
+                ready = threading.Event()
+
+                def handler(server, stream, request):
+                    """通知请求已到达，取消场景保留响应直到客户端中断。"""
+                    ready.set()
+                    if cancel:
+                        server.stop.wait(3)
+                    else:
+                        answer_handler()(server, stream, request)
+
+                with TlsServer(transport, handler, permit_disconnect=cancel) as server:
+                    target = f"https://127.0.0.1:{server.port}/dns-query" if transport == "doh" else f"127.0.0.1:{server.port}"
+                    option = "-s" if transport == "doh" else "--dot"
+                    report = Path(directory) / f"{transport}.json"
+                    output = f' -o "{report}"' if cancel else ""
+                    start = len(terminal.output)
+                    terminal.send(f'query example.com {option} {target} --ca-file "{CA_FILE}" --timeout-ms 10000{output}\r')
+                    require(ready.wait(3), f"交互 TLS 请求未到达: {bytes(terminal.output[start:])!r}")
+                    if cancel:
+                        terminal.send("\x03")
+                        terminal.expect("已取消，返回会话。", start, timeout=2)
+                        require(not report.exists(), "取消任务不应生成完整报告")
+                    else:
+                        terminal.expect("响应码: NOERROR", start)
+                    terminal.expect("dns>", start)
+        terminal.send("exit\r")
+        require(terminal.wait() == 0, "加密查询取消后无法正常退出")
+
+
+@case
 def encrypted_queries_accept_unicode_ca_path():
     """验证 DoH 和 DoT 能从中文目录及文件名加载同一测试 CA。"""
     with tempfile.TemporaryDirectory(prefix="DNSLab-中文证书-") as directory:

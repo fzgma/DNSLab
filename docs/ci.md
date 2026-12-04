@@ -1,6 +1,6 @@
 # CI 流程
 
-入口为 [构建与测试工作流](../.github/workflows/build-test.yml)，由 push、pull request 或手动触发。
+入口为 [构建与测试工作流](../.github/workflows/build-test.yml)，由分支 push、非发布标签、pull request、手动或可复用调用触发；`v*` 标签由独立发布流程处理。
 
 ## 任务关系
 
@@ -53,3 +53,11 @@ flowchart TD
 | `logs-linux-<发行版>` | 发行版运行日志、JUnit 和 CTest 失败诊断 |
 
 Artifact 保留 14 天，日志包在失败时上传。产物上传表示构建完成，发布验收还需核对全部目标环境的测试结果。待验收事项见 [编译开发](build.md#待办)。
+
+## 标签发布
+
+[发布工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时触发。先核对标签与 CMake 项目版本，再复用构建与测试流程；Windows 及三个 Linux 发行版全部成功后才创建 GitHub Release。
+
+Release 只上传两个主程序：`dnslab-windows-x86_64.exe` 和 `dnslab-linux-x86_64`。不附带 ZIP、tar.gz、文档、Schema、测试程序或校验清单。Linux 程序从已验收的 CI 测试包中提取，上传前设置可执行权限，下载后可用 `chmod +x dnslab-linux-x86_64` 恢复权限。
+
+构建任务仅有读取仓库权限，发布任务单独申请 `contents: write`。重复运行遇到同名 Release 会失败，不覆盖已有发布。创建本地标签不会触发 CI，需要将标签推送至远端。

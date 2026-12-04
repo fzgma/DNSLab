@@ -1,3 +1,4 @@
+#include "net/cancellation.hpp"
 #include "app/query_target.hpp"
 
 #include <type_traits>
@@ -23,6 +24,7 @@ std::string_view target_transport(const QueryTarget& target) {
 /// 单目标查询保持原结果与全部尝试，供 query、compare 和 diagnose 共用。
 std::expected<TargetSuccess, QueryError>
 query_target(const dns::DnsQuestion& question, const QueryTarget& target, std::chrono::milliseconds budget) {
+    net::check_cancellation();
     return std::visit([&](const auto& endpoint) -> std::expected<TargetSuccess, QueryError> {
         if constexpr (std::is_same_v<std::decay_t<decltype(endpoint)>, net::Endpoint>) {
             return query_server(question, endpoint, target.mode, budget)

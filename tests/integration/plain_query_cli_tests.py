@@ -4,6 +4,9 @@ CTest 使用 --all 运行套件；--list-cases 和 --case 用于单案例调试�
 """
 
 from contextlib import contextmanager
+import json
+from pathlib import Path
+import tempfile
 import select
 import socket
 import struct
@@ -167,6 +170,143 @@ def udp_exchange(reply, *options, record_type=1, expected_code=0):
             result = invoke(endpoint(server), *options, expected_code=expected_code)
         require(len(requests) == 1, "UDP 服务器收到的查询数量不是一个")
         return result
+
+
+def interactive_session(lines, expected_code=0):
+    """通过 UTF-8 标准输入驱动真实会话，限制运行时间并保留完整输出。"""
+    result = subprocess.run(
+        [EXECUTABLE, "interactive"], input="\n".join(lines), capture_output=True,
+        text=True, encoding="utf-8", errors="strict", timeout=10,
+    )
+    require(result.returncode == expected_code,
+            f"交互退出码错误: {result.returncode}\n{result.stdout}\n{result.stderr}")
+    require("dns>" not in result.stdout, "重定向会话不应显示终端提示符")
+    return result
+
+
+@case
+def interactive_settings_errors_and_eof():
+    """无效设置不覆盖会话，语法错误后继续，EOF 与显式退出均正常结束。"""
+    result = interactive_session([
+        "", "show", "example.com", "server dns.alidns.com:8443", "type aaaa", "timeout 0100",
+        "server 223.5.5.999", "type SRV", "timeout 99", "server", "type A extra",
+        'server "unterminated', "interactive", "exit extra", "show",
+        "help", "help query", "query --help", "help compare", "help diagnose", "help trace",
+        "compare example.com", "diagnose example.com", "trace bad..name", "show",
+    ])
+    require("请先使用 server" in result.stderr, "首次查询没有提示设置服务器")
+    require("引号未闭合" in result.stderr, "没有检测未闭合引号")
+    require(result.stderr.count("参数错误:") >= 10, "无效会话输入未被拒绝")
+    require(result.stdout.rstrip().endswith("类型：AAAA；超时：100 毫秒"),
+            f"无效设置或单次命令修改了会话: {result.stdout}")
+    require("https://dns.alidns.com:8443/dns-query" in result.stdout, "DoH 未规范化")
+    require("--profile" in result.stdout and "--root" in result.stdout, "完整命令帮助没有复用")
+    result = interactive_session(["show", "exit", "type AAAA", "show"])
+    require("未设置" in result.stdout and "类型：A；超时：1500" in result.stdout, "会话设置泄漏到新进程")
+    require("AAAA" not in result.stdout, "exit 后仍执行了输入")
+
+
+@case
+def interactive_queries_overrides_and_reports():
+    """连续真实查询验证继承、单次类型和服务器覆盖、中文带空格路径及失败恢复。"""
+    with tempfile.TemporaryDirectory(prefix="dnslab-交互 ") as directory:
+        report = Path(directory) / "会话 报告.json"
+        with (bind_socket(socket.SOCK_DGRAM) as default,
+              bind_socket(socket.SOCK_DGRAM) as alternate,
+              bind_socket(socket.SOCK_DGRAM) as silent):
+            requests = []
+
+            def serve(_deadline):
+                """按会话输入顺序核对端点与类型并返回有效响应。"""
+                for server, kind in ((default, "AAAA"), (default, "A"), (alternate, "AAAA"), (default, "AAAA")):
+                    query, sender = server.recvfrom(65535)
+                    check_request(query, 28 if kind == "AAAA" else 1)
+                    requests.append((server.getsockname()[1], kind))
+                    server.sendto(answer_response(query, kind), sender)
+
+            with worker(serve):
+                result = interactive_session([
+                    f"server {endpoint(default)}", "type AAAA", "timeout 500",
+                    f'example.com -o "{report}"',
+                    "query example.com -t A --timeout-ms 1000",
+                    f"query example.com -s {endpoint(alternate)}",
+                    f"query example.com -s {endpoint(silent)} --timeout-ms 100",
+                    "query bad..name", "example.com", "show", "exit",
+                ])
+            require(len(requests) == 4, "连续查询次数不正确")
+            require(result.stdout.count("响应码: NOERROR") == 4, "连续查询未全部成功")
+            require(result.stdout.rstrip().endswith("类型：AAAA；超时：500 毫秒"), "单次覆盖改变会话")
+            require("参数错误:" in result.stderr, "无效查询没有报告错误")
+            require("查询超时" in result.stderr, "查询失败后没有报告错误或继续会话")
+            document = json.loads(report.read_text(encoding="utf-8"))
+            require(document["query"]["type"] == 28, "报告未保存会话类型")
+            require(document["options"]["timeout_ms"] == 500, "报告未保存会话预算")
+
+
+@case
+def interactive_terminal_keys_and_cancellation():
+    """真实终端验证历史、补全、草稿、Unicode 和 UDP/TCP/比较/诊断/追踪取消。"""
+    from terminal_fixture import TerminalProcess
+    with TerminalProcess(EXECUTABLE) as terminal:
+        terminal.expect("dns>")
+        start = len(terminal.output)
+        terminal.send("ty\tAAAA\r")
+        terminal.expect("类型：AAAA", start)
+        start = len(terminal.output)
+        terminal.send("\x1b[A\x7f\x7f\x7f\r")
+        terminal.expect("类型：A", start)
+        start = len(terminal.output)
+        terminal.send("show\x1b[A\x1b[B\r")
+        terminal.expect("类型：A；超时：1500", start)
+        terminal.send("server 不存在")
+        terminal.expect("不存在")
+        terminal.send("\x03")
+        start = len(terminal.output)
+        terminal.send("show\r")
+        terminal.expect("服务器：未设置", start)
+        terminal.send("diag\t--help\r")
+        terminal.expect("--profile")
+        with (bind_socket(socket.SOCK_DGRAM) as silent,
+              bind_socket(socket.SOCK_DGRAM) as unused,
+              tempfile.TemporaryDirectory(prefix="dnslab-交互诊断 ") as directory):
+            profile = Path(directory) / "配置.json"
+            profile.write_text(json.dumps({"version": 1, "targets": [
+                {"id": "first", "transport": "udp", "server": endpoint(silent)},
+                {"id": "next", "transport": "udp", "server": endpoint(unused)},
+            ]}), encoding="utf-8")
+            terminal.send(f"server {endpoint(silent)}\r")
+            terminal.expect(f"服务器：{endpoint(silent)}")
+            for command in (
+                "example.com --timeout-ms 10000",
+                f"compare example.com -s {endpoint(silent)} -s {endpoint(unused)} --timeout-ms 10000",
+                f'diagnose example.com --profile "{profile}" --timeout-ms 10000',
+                f"trace example.com --root {endpoint(silent)} --timeout-ms 10000",
+            ):
+                terminal.send(command + "\r")
+                silent.recvfrom(65535)
+                start = len(terminal.output)
+                terminal.send("\x03")
+                terminal.expect("已取消，返回会话。", start, timeout=2)
+                terminal.expect("dns>", start)
+            unused.settimeout(0.1)
+            try:
+                unused.recvfrom(65535)
+                raise AssertionError("取消比较后仍查询了后续目标")
+            except socket.timeout:
+                pass
+        with bind_socket(socket.SOCK_STREAM) as listener:
+            listener.listen(1)
+            terminal.send(f"query example.com -s {endpoint(listener)} -T tcp --timeout-ms 10000\r")
+            stream, _ = listener.accept()
+            with stream:
+                read_exact(stream, 2, time.monotonic() + 2)
+                start = len(terminal.output)
+                terminal.send("\x03")
+                terminal.expect("已取消，返回会话。", start, timeout=2)
+        terminal.send("show\r")
+        terminal.expect("类型：A；超时：1500", start)
+        terminal.send("exit\r")
+        require(terminal.wait() == 0, "取消后不能正常退出会话")
 
 
 @case

@@ -1,3 +1,4 @@
+#include "net/cancellation.hpp"
 #include "net/udp.hpp"
 #include "net/native_socket.hpp"
 
@@ -45,6 +46,7 @@ wait_socket(const Socket& socket, WaitInterest interest, const Deadline& deadlin
     }
     const auto handle = static_cast<NativeSocket>(socket.native_handle());
     for (;;) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -52,9 +54,9 @@ wait_socket(const Socket& socket, WaitInterest interest, const Deadline& deadlin
         if (remaining == 0) {
             return std::unexpected(timed_out(operation));
         }
-        const int milliseconds = static_cast<int>(std::min(
+        const int milliseconds = cancellable_wait(static_cast<int>(std::min(
             remaining, static_cast<std::chrono::milliseconds::rep>(
-                           (std::numeric_limits<int>::max)())));
+                           (std::numeric_limits<int>::max)()))));
 
 #if defined(_WIN32)
         fd_set ready;
@@ -73,6 +75,7 @@ wait_socket(const Socket& socket, WaitInterest interest, const Deadline& deadlin
         const int result = ::poll(&descriptor, 1, milliseconds);
 #endif
         const int error = result < 0 ? last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -144,6 +147,7 @@ send_datagram(const Socket& socket, const Endpoint& destination,
     const char empty_buffer{};
     const auto* data = bytes.empty() ? &empty_buffer : reinterpret_cast<const char*>(bytes.data());
     for (;;) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -157,6 +161,7 @@ send_datagram(const Socket& socket, const Endpoint& destination,
                                    address.length);
 #endif
         const int error = sent < 0 ? last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -188,12 +193,14 @@ receive_datagram(const Socket& socket, const Deadline& deadline) {
     if (!socket.valid()) {
         return std::unexpected(invalid_argument(operation));
     }
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timed_out(operation));
     }
     std::vector<std::byte> bytes(datagram_capacity);
     const auto handle = static_cast<NativeSocket>(socket.native_handle());
     for (;;) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }
@@ -214,6 +221,7 @@ receive_datagram(const Socket& socket, const Deadline& deadline) {
         const auto sender_length = message.msg_namelen;
 #endif
         const int error = received < 0 ? last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timed_out(operation));
         }

@@ -57,6 +57,12 @@ foreach(help_flag --help -h)
     endforeach()
 endforeach()
 
+run_cli("交互帮助" 0 interactive --help)
+if(NOT cli_output MATCHES "server" OR NOT cli_output MATCHES "exit")
+    message(FATAL_ERROR "交互帮助缺少基本用法: ${cli_output}")
+endif()
+run_cli("交互拒绝多余参数" 2 interactive extra)
+
 run_cli("诊断帮助" 0 diagnose --help)
 foreach(detail --profile resolvers.json targets transport ca_file)
     if(NOT cli_output MATCHES "${detail}")

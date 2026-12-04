@@ -1,3 +1,4 @@
+#include "net/cancellation.hpp"
 #include "app/trace.hpp"
 #include "dns/query_type.hpp"
 
@@ -73,6 +74,7 @@ private:
 
     /// 在新请求前检查全程预算和请求数量，限制不因分支或地址依赖而重置。
     bool stopped() {
+        net::check_cancellation();
         if (!stop_.empty()) { return true; }
         if (deadline_.expired()) { stop_ = "timeout"; }
         else if (result_.steps.size() >= result_.options.max_queries) { stop_ = "query_limit"; }

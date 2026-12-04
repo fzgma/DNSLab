@@ -1,0 +1,76 @@
+name: 发布
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: 核对标签与程序版本
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 标签必须匹配 CMake 项目版本
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          source = Path('CMakeLists.txt').read_text(encoding='utf-8')
+          version = re.search(r'project\(DNSLab VERSION (\d+\.\d+\.\d+) LANGUAGES CXX\)', source)
+          if not version or os.environ['RELEASE_TAG'] != 'v' + version[1]:
+              raise SystemExit('发布标签与 CMake 项目版本不一致')
+          PY
+
+  build-test:
+    name: 构建并验收全部平台
+    needs: version
+    uses: ./.github/workflows/build-test.yml
+
+  publish:
+    name: 发布可执行文件
+    needs: build-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dnslab-windows-x86_64
+          path: build/release-input/windows
+      - uses: actions/download-artifact@v8
+        with:
+          name: dnslab-linux-x86_64
+          path: build/release-input/linux
+      - name: 提取已验收主程序
+        run: |
+          mkdir -p build/release
+          cp build/release-input/windows/dnslab.exe build/release/dnslab-windows-x86_64.exe
+          tar -xOf build/release-input/linux/dnslab-linux-x86_64.tar.gz dnslab \
+            > build/release/dnslab-linux-x86_64
+          chmod 755 build/release/dnslab-linux-x86_64
+          test -s build/release/dnslab-windows-x86_64.exe
+          test -s build/release/dnslab-linux-x86_64
+      - name: 发布已验收产物
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            build/release/dnslab-windows-x86_64.exe build/release/dnslab-linux-x86_64 \
+            --verify-tag --title "DNSLab $RELEASE_TAG" --generate-notes

@@ -2,8 +2,11 @@ name: 构建与测试
 
 on:
   push:
+    tags-ignore:
+      - 'v*'
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

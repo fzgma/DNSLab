@@ -8,6 +8,7 @@ DNSLab 向用户指定的 DNS 服务器查询域名，展示响应、记录与�
 
 ## 1. 功能
 
+- **交互会话**：连续查询，保留服务器、记录类型和超时；支持历史、Tab 补全和 Ctrl+C 取消。
 - **域名查询**：查询 A、AAAA、MX、TXT，展示响应码、TTL、结构化记录和各组记录。
 - **UDP 与 TCP**：支持显式选择传输，默认在有效 UDP 截断响应后回退 TCP。
 - **DoH 与 DoT**：直接指定 HTTPS 地址或 TLS 服务器，严格校验证书和服务器身份，可指定私有 CA。
@@ -38,6 +39,9 @@ Copy-Item .\build-mingw-debug\dnslab.exe .\dnslab.exe -Force
 之后统一使用 `.\dnslab` 调用 `dnslab.exe`（命令中省略 `.exe`）：
 
 ```powershell
+# 交互模式（终端直接运行 .\dnslab 也可进入）
+.\dnslab interactive
+
 # 查看帮助
 .\dnslab --help
 

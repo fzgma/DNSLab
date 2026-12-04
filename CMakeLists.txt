@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DNSLab VERSION 0.1.0 LANGUAGES CXX)
+project(DNSLab VERSION 1.0.0 LANGUAGES CXX)
 
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -124,6 +124,7 @@ add_library(dnslab_core STATIC
     src/net/server_endpoint.cpp
     src/net/socket.cpp
     src/net/deadline.cpp
+    src/net/cancellation.cpp
     src/net/udp.cpp
     src/net/tcp.cpp
     src/net/encrypted_transport.cpp
@@ -151,7 +152,7 @@ if(WIN32)
 endif()
 
 configure_file(cmake/version.hpp.in generated/dnslab/version.hpp @ONLY)
-add_executable(dnslab src/main.cpp src/cli/output.cpp src/cli/diagnose.cpp src/cli/trace.cpp)
+add_executable(dnslab src/main.cpp src/cli/command.cpp src/cli/interactive.cpp src/cli/terminal.cpp src/cli/line_editor.cpp src/cli/output.cpp src/cli/diagnose.cpp src/cli/trace.cpp)
 target_include_directories(dnslab PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(dnslab PRIVATE dnslab_core CLI11::CLI11)
 
@@ -194,6 +195,8 @@ if(BUILD_TESTING)
         tests/unit/endpoint_tests.cpp
         tests/unit/encrypted_endpoint_tests.cpp
         tests/unit/deadline_tests.cpp
+        tests/unit/line_editor_tests.cpp
+        src/cli/line_editor.cpp
         tests/unit/compare_tests.cpp
         tests/unit/diagnose_tests.cpp
         tests/unit/trace_tests.cpp

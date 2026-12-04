@@ -1,3 +1,4 @@
+#include "net/cancellation.hpp"
 #include "net/encrypted_transport.hpp"
 
 #include "dns/name_codec.hpp"
@@ -223,6 +224,36 @@ struct CurlRuntime {
 using EasyHandle = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
 using HeaderList = std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>;
 
+struct MultiTransfer {
+    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi{
+        cancellation_enabled() ? curl_multi_init() : nullptr, &curl_multi_cleanup};
+    CURL* attached{};
+    /// DoT 完成收发后才解除 easy，保证 CONNECT_ONLY 的连接仍然可用。
+    ~MultiTransfer() { if (attached) { curl_multi_remove_handle(multi.get(), attached); } }
+};
+
+/// 活动会话用短轮询驱动 curl，调用方保留 multi 直到 TLS 交换结束。
+CURLcode perform_transfer(CURL* handle, MultiTransfer& transfer) {
+    if (!cancellation_enabled()) { return curl_easy_perform(handle); }
+    if (!transfer.multi) { return CURLE_OUT_OF_MEMORY; }
+    if (curl_multi_add_handle(transfer.multi.get(), handle) != CURLM_OK) { return CURLE_FAILED_INIT; }
+    transfer.attached = handle;
+    int running = 0;
+    do {
+        check_cancellation();
+        if (curl_multi_perform(transfer.multi.get(), &running) != CURLM_OK) { return CURLE_FAILED_INIT; }
+        check_cancellation();
+        if (running != 0 && curl_multi_poll(transfer.multi.get(), nullptr, 0, 50, nullptr) != CURLM_OK) {
+            return CURLE_RECV_ERROR;
+        }
+    } while (running != 0);
+    int remaining = 0;
+    while (auto* message = curl_multi_info_read(transfer.multi.get(), &remaining)) {
+        if (message->msg == CURLMSG_DONE && message->easy_handle == handle) { return message->data.result; }
+    }
+    return CURLE_FAILED_INIT;
+}
+
 class EasyOptions {
 public:
     /// 借用请求句柄，并初始化首个选项错误的记录状态。
@@ -252,7 +283,7 @@ long remaining_ms(const Deadline& deadline) {
 
 /// 在 curl 进度回调中检查原截止时间，到期时中止传输。
 int check_progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) noexcept {
-    return static_cast<const Deadline*>(context)->expired() ? 1 : 0;
+    return cancellation_requested() || static_cast<const Deadline*>(context)->expired() ? 1 : 0;
 }
 
 struct BodyBuffer {
@@ -302,11 +333,12 @@ bool valid_content_type(const char* type) {
 std::expected<void, EncryptedError>
 wait_tls_socket(curl_socket_t socket, bool reading, const Deadline& deadline) {
     for (;;) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timeout());
         }
-        const auto milliseconds = static_cast<int>(std::min(deadline.remaining().count(),
-            static_cast<std::chrono::milliseconds::rep>((std::numeric_limits<int>::max)())));
+        const auto milliseconds = cancellable_wait(static_cast<int>(std::min(deadline.remaining().count(),
+            static_cast<std::chrono::milliseconds::rep>((std::numeric_limits<int>::max)()))));
         if (milliseconds == 0) {
             return std::unexpected(timeout());
         }
@@ -324,6 +356,7 @@ wait_tls_socket(curl_socket_t socket, bool reading, const Deadline& deadline) {
         const int result = ::poll(&descriptor, 1, milliseconds);
 #endif
         const int error = result < 0 ? detail::last_error() : 0;
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timeout());
         }
@@ -353,11 +386,13 @@ std::expected<void, EncryptedError>
 send_tls(CURL* handle, curl_socket_t socket, std::span<const std::byte> bytes,
           const Deadline& deadline) {
     while (!bytes.empty()) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timeout());
         }
         std::size_t count{};
         const auto status = curl_easy_send(handle, bytes.data(), bytes.size(), &count);
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timeout());
         }
@@ -382,12 +417,14 @@ std::expected<void, EncryptedError>
 receive_tls(CURL* handle, curl_socket_t socket, std::span<std::byte> bytes,
              const Deadline& deadline) {
     while (!bytes.empty()) {
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timeout());
         }
         std::size_t count{};
         // 先读取 TLS 库内部缓存；即使套接字当前不可读，curl 也可能已有解密数据。
         const auto status = curl_easy_recv(handle, bytes.data(), bytes.size(), &count);
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timeout());
         }
@@ -534,6 +571,7 @@ exchange_encrypted(const EncryptedEndpoint& endpoint, std::span<const std::byte>
     if (!validated) {
         return std::unexpected(validated.error());
     }
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timeout());
     }
@@ -610,6 +648,7 @@ exchange_encrypted(const EncryptedEndpoint& endpoint, std::span<const std::byte>
         options.set(CURLOPT_CONNECT_ONLY, 1L);
         options.set(CURLOPT_SSL_ENABLE_ALPN, 0L);
     }
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timeout());
     }
@@ -624,7 +663,9 @@ exchange_encrypted(const EncryptedEndpoint& endpoint, std::span<const std::byte>
     if (options.status() != CURLE_OK) {
         return std::unexpected(backend_error(options.status()));
     }
-    const auto performed = curl_easy_perform(handle.get());
+    MultiTransfer transfer;
+    const auto performed = perform_transfer(handle.get(), transfer);
+    check_cancellation();
     if (deadline.expired()) {
         return std::unexpected(timeout());
     }
@@ -657,6 +698,7 @@ exchange_encrypted(const EncryptedEndpoint& endpoint, std::span<const std::byte>
         if (body.bytes.size() < minimum_message) {
             return std::unexpected(EncryptedError{EncryptedErrorCode::InvalidMessageLength});
         }
+        check_cancellation();
         if (deadline.expired()) {
             return std::unexpected(timeout());
         }
