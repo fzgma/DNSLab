@@ -4,11 +4,11 @@
 
 ## 支持范围
 
-DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较响应、诊断解析差异并追踪委派链。当前支持 A/AAAA/MX/TXT、UDP/TCP、DoH/DoT、`compare`、`diagnose`、`trace`、交互模式和 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较、诊断和追踪功能使用当前源码构建。
+DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于查询指定服务器、观察记录和耗时、比较响应、诊断解析差异并追踪委派链。[v1.0.0 正式版](https://github.com/fzgma/DNSLab/releases/tag/v1.0.0) 支持 A/AAAA/MX/TXT、UDP/TCP、DoH/DoT、`compare`、`diagnose`、`trace`、交互模式和 JSON 报告。下载后的文件命名与启动方式见[快速开始](../README.md#2-快速开始)。
 
 ## 命令与选项
 
-以下示例使用 Windows 根目录入口，Linux 将 `.\dnslab` 换为 `./dnslab`。
+以下示例假定主程序在当前目录，Windows 使用 `.\dnslab`，Linux 换为 `./dnslab`。示例中的相对路径以当前目录为准。
 
 ```text
 .\dnslab query example.com -s 1.1.1.1
@@ -158,7 +158,7 @@ NXDOMAIN、SERVFAIL、REFUSED 等有效 DNS 响应返回 `0`。比较全部取�
 
 名称使用 DNS 字节转义文本，类型与 class 保留数字，记录保存 TTL、`rdata_kind` 和 `value`。未知 RDATA 的值包含 `length` 和十六进制 `hex`。错误使用稳定字符串代码，保留系统码、后端码、HTTP 状态、阶段和偏移。
 
-单服务器 query 和仅普通 DNS 的 compare 继续使用 [report-v1.schema.json](../schemas/report-v1.schema.json)。compare 包含任意 DoH 目标时使用 [report-v2.schema.json](../schemas/report-v2.schema.json)，`schema_version=2`、`options.transport=mixed`，并用 `options.plain_transport` 保存普通目标请求模式；CA 文件设置和全部实际结果均保留。两份 Schema 随产物交付。
+单服务器 query 和仅普通 DNS 的 compare 继续使用 [report-v1.schema.json](../schemas/report-v1.schema.json)。compare 包含任意 DoH 目标时使用 [report-v2.schema.json](../schemas/report-v2.schema.json)，`schema_version=2`、`options.transport=mixed`，并用 `options.plain_transport` 保存普通目标请求模式；CA 文件设置和全部实际结果均保留。两份 Schema 均可从[源码仓库](../schemas/)获取，GitHub Release 仅附主程序。
 
 ## 解析差异诊断
 

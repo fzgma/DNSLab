@@ -78,7 +78,7 @@ Windows 从根目录使用 `.\dnslab`，Linux 使用 `./dnslab`。VS Code 安装
 
 ## 测试
 
-Windows 可在开发 PowerShell 中运行 `./scripts/test-windows-portable.ps1 -BuildDirectory build-mingw-debug`（MSVC 加 `-Configuration Debug` 并指定对应目录）。脚本将三个 EXE 和 Schema 复制到临时目录验证启动，再以仅含 Windows 系统目录的 PATH 执行三类测试，日志写入构建目录的 `test-results`。
+Windows 可在开发 PowerShell 中运行 `./scripts/test-windows-portable.ps1 -BuildDirectory build-mingw-debug`。使用 `msvc-debug` 预设时将目录换为 `build-msvc-debug`；两个预设均使用单配置 Ninja。仅当程序位于配置子目录时才加 `-Configuration`，例如 CI 的 Visual Studio 构建使用 `-BuildDirectory build -Configuration Release`。脚本将三个 EXE 和 Schema 复制到临时目录验证启动，再以仅含 Windows 系统目录的 PATH 执行三类测试，日志写入构建目录的 `test-results`。
 
 测试离线执行，IPv4/IPv6 都需通过。CTest 按 9 个套件执行，内部保留逻辑案例、SECTION 与参数的失败详情。报告用例用 jsonschema 验证真实报告，覆盖并发发布、覆盖保护及写入失败。`smoke` 验证命令入口，`unit` 验证内存逻辑，`integration` 验证回环网络与 CLI，可用 `ctest --preset mingw-debug -L '^unit$'` 筛选。CLI 测试脚本支持 `--list-cases` 列出案例，使用 `--executable <程序路径> --case <案例名>` 单独运行。
 
@@ -99,6 +99,9 @@ Windows 使用 MSVC 静态 Release，Linux 构建一次后在三个发行版测�
 
 ## 待办
 
-- [ ] 验证真实 HTTP/2 协商。
-- [ ] 在干净 UCRT64 环境复验依赖准备，在 MSVC/Linux 目标环境复验预设与依赖发现。
-- [ ] 发布前完成 Windows/Linux 全量验收，核对使用示例、发布产物及首版交付。
+[v1.0.0 发布验收](now.md)已确认正式版交付及各平台 Release 测试。以下是尚无完整验证记录的补充检查，不影响已发布状态。
+
+- [ ] 在干净的 MSYS2 UCRT64 环境按本文从头准备依赖，运行 `mingw-debug` 配置、构建和测试，确认静态 c-ares 链接是否仍需手动补 `-liphlpapi`。
+- [ ] 分别在 MSVC 和 Linux 原生开发环境运行 `msvc-debug`、`linux-debug` 的配置、构建和测试，验证依赖发现。CI 的 Release 构建未使用这两个预设。
+- [ ] 在 Windows 和 Linux 发布程序上复验 DoH：服务端确认 ALPN 为 `h2`，收到 POST 且客户端正确解析响应。现有自动化服务只提供 HTTP/1.1，不能以普通 DoH 成功代替 HTTP/2 验证。
+- [ ] 在允许直连公网 DNS 的环境实测快速开始中的查询、比较、诊断和 `trace`，核对委派终点与 JSON 报告；区分网络不可达和程序错误。

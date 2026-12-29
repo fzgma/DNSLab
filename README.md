@@ -1,204 +1,136 @@
 # DNSLab
 
-> 面向 Windows 和 Linux 的 C++23 DNS 命令行工具项目。
+DNSLab 是面向 Windows 10/11 x64 和 Linux x86_64 的 C++23 DNS 命令行工具。它可以查询指定服务器、对比不同解析结果，并从根服务器逐级追踪到权威响应，帮助学习 DNS 协议和排查解析问题。
 
-DNSLab 向用户指定的 DNS 服务器查询域名，展示响应、记录与耗时，帮助学习 DNS 协议和排查解析问题。
-
-当前开发代码支持单服务器 **UDP、TCP、DoH 和 DoT 查询**、普通 DNS 与 DoH 目标的 **compare 比较**、混合目标的 **diagnose 差异诊断**，以及 **trace 委派链追踪**。支持保存带 Schema 的 JSON 报告。`v0.1.0` 标签提供单服务器查询，比较、诊断、追踪与报告功能请从当前源码构建。后续任务见[待办](docs/todo.md)。
 
 ## 1. 功能
 
-- **交互会话**：连续查询，保留服务器、记录类型和超时；支持历史、Tab 补全和 Ctrl+C 取消。
-- **域名查询**：查询 A、AAAA、MX、TXT，展示响应码、TTL、结构化记录和各组记录。
-- **UDP 与 TCP**：支持显式选择传输，默认在有效 UDP 截断响应后回退 TCP。
-- **DoH 与 DoT**：直接指定 HTTPS 地址或 TLS 服务器，严格校验证书和服务器身份，可指定私有 CA。
-- **服务器比较**：依次查询不同 IP 或 DoH 目标，保留各自结果并展示响应差异；单台失败不取消后续查询。
-- **JSON 报告**：保存完整响应、失败及回退过程，默认保护已有文件，可显式覆盖。
-- **解析差异诊断**：通过配置查询普通 DNS、DoH、DoT 混合目标，按答案分组，展示带目标证据的差异摘要。
-- **委派链追踪**：从根逐级查询到权威，展示 NS、glue、独立地址解析、CNAME、失败分支与否定响应。
-- **有限等待**：整个查询共用一个超时预算，回退、握手和部分收发不重置计时。
-- **过程与错误**：显示实际传输和尝试记录，区分参数错误、查询失败与 DNS 响应码。
-- **帮助与版本**：支持顶层和查询帮助，`--version` / `-V` 显示版本。
+| 命令 | 适用场景 |
+| --- | --- |
+| `interactive` | 连续查询，保留服务器、记录类型和超时；支持历史、Tab 补全和 Ctrl+C 取消 |
+| `query` | 通过 UDP、TCP、DoH 或 DoT 查询 A、AAAA、MX、TXT，查看响应码、记录、TTL 和耗时 |
+| `compare` | 快速比较多个普通 DNS 或 DoH 目标，只展开与首个成功响应不同的部分 |
+| `diagnose` | 按配置查询普通 DNS、DoH 和 DoT 目标，按答案分组，列出差异及对应的查询证据 |
+| `trace` | 从根逐级追踪委派、NS 地址和 CNAME，保留失败分支与权威否定响应 |
+
+四个查询类命令都可用 `-o` 保存 JSON 报告。比较和诊断不会因单台服务器失败而中止，也不根据多数票判定答案是否正确。
 
 ## 2. 快速开始
 
-先按照[构建说明](docs/build.md)从源码生成程序。构建产物默认位于独立的 `build-*` 目录。为了让使用命令不依赖具体编译器或构建预设，将生成的可执行文件复制到仓库根目录：Windows 命名为 `dnslab.exe`，Linux 命名为 `dnslab`。此后分别统一使用 `.\dnslab` 和 `./dnslab` 作为调用入口。以下命令均从仓库根目录执行。
+从 [GitHub Release](https://github.com/fzgma/DNSLab/releases/tag/v1.0.0) 下载对应平台的主程序，无需编译。以下命令在下载目录执行，假定目录中没有同名程序。版本输出应为 `DNSLab 1.0.0`。
 
-### Windows
-
-构建完成后，根据使用的工具链执行对应的复制命令。
+### Windows（PowerShell）
 
 ```powershell
-# MSYS2 UCRT64 GCC
-Copy-Item .\build-mingw-debug\dnslab.exe .\dnslab.exe -Force
-
-# MSVC（使用 MSVC 预设时）
-# Copy-Item .\build-msvc-debug\dnslab.exe .\dnslab.exe -Force
-```
-
-之后统一使用 `.\dnslab` 调用 `dnslab.exe`（命令中省略 `.exe`）：
-
-```powershell
-# 交互模式（终端直接运行 .\dnslab 也可进入）
-.\dnslab interactive
-
-# 查看帮助
-.\dnslab --help
-
-# 查看版本
+Rename-Item .\dnslab-windows-x86_64.exe dnslab.exe
 .\dnslab --version
-
-# 普通 DNS 查询
-.\dnslab query example.com --server 1.1.1.1
-
-# DNS over HTTPS
-.\dnslab query example.com -s dns.alidns.com
-
-# DNS over TLS
-.\dnslab query example.com --dot dns.google --type AAAA
-
-# 比较多个 DNS 服务器
-.\dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8
+.\dnslab query example.com -s 1.1.1.1
+.\dnslab interactive
 ```
 
 ### Linux
 
-构建完成后，将程序复制到仓库根目录：
-
 ```bash
-cp ./build-linux-debug/dnslab ./dnslab
+mv -n dnslab-linux-x86_64 dnslab
 chmod +x ./dnslab
-```
-
-之后统一使用 `./dnslab` 调用程序：
-
-```bash
-# 查看帮助
-./dnslab --help
-
-# 查看版本
 ./dnslab --version
-
-# 普通 DNS 查询
-./dnslab query example.com --server 1.1.1.1
-
-# DNS over HTTPS
-./dnslab query example.com -s dns.alidns.com
-
-# DNS over TLS
-./dnslab query example.com --dot dns.google --type AAAA
-
-# 比较多个 DNS 服务器
-./dnslab compare example.com -s 1.1.1.1 -s 8.8.8.8
+./dnslab query example.com -s 1.1.1.1
+./dnslab interactive
 ```
 
-版本输出示例：
+### 交互查询
+
+输入和输出均为终端时，直接运行程序也会进入交互模式。先设置服务器，再输入域名：
 
 ```text
-DNSLab 0.1.0
+dns> server 1.1.1.1
+dns> example.com
+dns> type MX
+dns> example.com
+dns> exit
 ```
+
+会话设置只保存在内存中。无参数运行且输入或输出被重定向时显示帮助；需要按行读取命令时显式使用 `interactive`。
 
 ## 3. 命令与选项
 
-开发版本新增解析差异诊断，配置示例见 [examples/resolvers.json](examples/resolvers.json)：
+以下使用 Windows 写法，Linux 将 `.\dnslab` 替换为 `./dnslab`。
 
 ```powershell
-.\dnslab diagnose example.com --profile examples/resolvers.json -o diagnosis.json
-```
+# DoH 和 DoT
+.\dnslab query example.com -s dns.alidns.com -t TXT
+.\dnslab query example.com --dot dns.google -t AAAA
 
-Linux 使用 `./dnslab`。配置支持 `auto`、`udp`、`tcp`、`doh`、`dot` 目标；诊断用法、分组语义和报告格式见[解析差异诊断](docs/cli.md#解析差异诊断)。
+# 比较普通 DNS 与 DoH
+.\dnslab compare example.com -s 1.1.1.1 -s dns.alidns.com
 
-追踪从根到权威的委派链：
-
-```powershell
+# 追踪委派链并保存报告
 .\dnslab trace example.com -t A -o trace.json
 ```
 
-默认每跳一行并显示最终答案，使用 `--verbose` 展开完整过程。默认使用内置根提示，所有请求 RD=0，不使用系统 DNS 解析 NS 地址。命令和限制见[委派链追踪](docs/cli.md#委派链追踪)。`diagnose --help` 包含可直接照写的目标配置和运行示例。
+### 诊断多个解析目标
 
-下表仅列出当前已经实现的用法：
+Release 附件不含配置文件和 [JSON Schema](schemas/)。将[示例配置](examples/resolvers.json)保存为当前目录的 `resolvers.json`，或按 `diagnose --help` 中的示例创建配置，再运行：
 
-| 命令或选项 | 简写 | 用途 |
+```powershell
+.\dnslab diagnose example.com --profile resolvers.json -o diagnosis.json
+```
+
+在源码仓库根目录可直接使用 `--profile examples/resolvers.json`。配置支持 `auto`、`udp`、`tcp`、`doh`、`dot`，详见[解析差异诊断](docs/cli.md#解析差异诊断)。
+
+### 常用选项
+
+| 选项 | 简写 | 用途 |
 | --- | --- | --- |
-| `--help` | `-h` | 显示帮助并退出 |
-| `--version` | `-V` | 显示版本并退出 |
-| 不带参数 | — | 显示帮助 |
-| `query <name>` | — | 查询一个域名或根名称 |
-| `compare <name>` | — | 比较至少两个不同 IP 或 DoH 目标 |
-| `diagnose <name> --profile <file>` | — | 查询混合目标并生成有证据的差异诊断 |
-| `trace <name>` | — | 从根逐级追踪委派到权威响应 |
-| `--server <endpoint>` | `-s` | IP 自动使用普通 DNS，域名/HTTPS 自动使用 DoH；支持端口 |
-| `--dot <host[:port]>` | — | 指定 DoT 服务器 |
-| `--type A\|AAAA` | `-t` | 查询记录类型 |
-| `--transport auto\|udp\|tcp` | `-T` | 普通 DNS 的传输方式 |
-| `--timeout-ms <n>` | — | 查询总预算 |
-| `--ca-file <path>` | — | 加密查询使用指定 CA 文件 |
-| `--output <path>` | `-o` | 保存 JSON 报告 |
+| `--help` | `-h` | 查看顶层或子命令帮助 |
+| `--version` | `-V` | 查看程序版本 |
+| `--server <endpoint>` | `-s` | IP 使用普通 DNS，域名或 HTTPS 地址使用 DoH；`compare` 至少指定两个不同目标 |
+| `--dot <host[:port]>` | — | 为 `query` 指定 DoT 服务器，与 `-s` 二选一 |
+| `--type A\|AAAA\|MX\|TXT` | `-t` | 记录类型，默认 A |
+| `--transport auto\|udp\|tcp` | `-T` | 普通 DNS 的传输方式，默认在有效 UDP 截断响应后回退 TCP |
+| `--timeout-ms <n>` | — | 单目标预算，`trace` 中为单次事务预算；默认 1500 毫秒 |
+| `--total-timeout-ms <n>` | — | `trace` 全程预算，默认 15000 毫秒 |
+| `--verbose` | `-v` | 展开 `trace` 每跳的完整响应和尝试过程 |
+| `--ca-file <path>` | — | 为 `query` 或 `compare` 的加密查询指定 CA 文件 |
+| `--output <path>` | `-o` | 保存 JSON 报告，默认拒绝覆盖 |
 | `--force` | `-f` | 配合 `--output` 允许覆盖 |
 
-`query` 在 `--server`、`--dot` 中选一；`compare` 重复指定 `--server`，可混合 IP 和 DoH 域名/HTTPS 地址。端口不决定协议：IP 的默认端口为 53，DoH 为 443，DoT 为 853。默认值、组合限制、输入规则和退出码见[命令行接口](docs/cli.md)。查询或比较后可加 `-o report.json` 保存报告，使用 `--force` 显式允许覆盖。
+端口不决定协议。普通 DNS、DoH 和 DoT 的默认端口分别为 53、443 和 853。输入规则、组合限制和退出码见[命令行手册](docs/cli.md)。
 
 ## 4. 从源码构建
 
-要求 **CMake 3.25+、支持 C++23 的 `std::expected` 与 `std::print` 的编译器与标准库、CLI11、Catch2 v3、libcurl、nlohmann_json 3.11+，以及用于测试的 Python 3.10+ 和 jsonschema**。MSYS2 UCRT64 优先使用 pacman，Linux 本机使用发行版原生开发包，MSVC 使用仓库固定的 vcpkg 清单。libcurl 必须支持 TLS、HTTP/2 和 c-ares 异步 DNS，原生包能力不足时需另行准备。
+需要 CMake 3.25+、Ninja、支持 `std::expected` 和 `std::print` 的 C++23 工具链、CLI11、Catch2 v3、libcurl、nlohmann_json 3.11+，测试还需 Python 3.10+ 和 jsonschema。libcurl 必须支持 TLS、HTTP/2 和 c-ares 异步 DNS。
 
-按构建说明在 UCRT64 终端准备原生依赖和符合要求的 libcurl 后，Windows GCC 使用以下预设，自建依赖的路径配置见构建说明。
-
-```bash
-cmake --preset mingw-debug
-cmake --build --preset mingw-debug --parallel
-ctest --preset mingw-debug
-```
-
-Linux 使用 `linux-debug`，MSVC 使用 `msvc-debug`。依赖安装、VS Code 配置和测试用法见[构建与测试](docs/build.md)。所有测试离线运行，不访问公共 DNS，CTest 按 9 个套件执行。
-
-[GitHub Actions](https://github.com/fzgma/DNSLab/actions/workflows/build-test.yml) 覆盖 Windows、Ubuntu、Arch、Debian，分别运行冒烟、单元和集成测试。Linux 编译一次后复用同一份产物，环境与版本策略见[持续集成](docs/build.md#持续集成)。
+按[构建说明](docs/build.md)准备依赖并选择 `mingw-debug`、`msvc-debug` 或 `linux-debug` 预设。CTest 注册 9 个离线套件，不依赖公共 DNS。发布流程在 Windows MSVC 上构建并测试，Linux 只构建一次，再由 Ubuntu、Debian 和 Arch 测试同一份产物，详见 [CI 说明](docs/ci.md)。
 
 ## 5. 项目结构
 
 ```text
-.
-├── src/
-│   ├── main.cpp        # 程序入口与命令行选项
-│   ├── cli/            # 终端结果与错误展示
-│   ├── dns/            # 基础类型、字节工具、域名与报文处理
-│   ├── net/            # 端点、查询预算与普通及加密传输
-│   ├── app/            # 响应匹配、单服务器查询、自动回退与比较
-│   └── report/         # JSON 报告序列化与文件保存
-├── tests/
-│   ├── main.cpp        # 测试入口与 Windows 中文参数处理
-│   ├── unit/           # 报文、端点、预算及诊断状态机的纯内存测试
-│   ├── integration/    # 本地模拟服务器查询测试
-│   ├── support/        # 本地测试服务器辅助代码
-│   ├── fixtures/       # 离线 TLS 测试证书
-│   ├── runtime/        # 直接测试已有产物的入口
-│   └── cli_smoke.cmake # 命令行基础行为测试
-├── cmake/              # 工具链、版本信息与共享测试注册
-├── .github/            # Windows/Linux 构建与测试流程
-├── docs/               # 构建说明、设计与开发计划
-├── CMakeLists.txt      # 构建与测试配置
-├── CMakePresets.json   # Windows/Linux 共享构建预设
-└── vcpkg.json          # 依赖声明
+src/
+├── main.cpp    # 进程入口与终端分派
+├── cli/        # 命令解析、交互会话与结果展示
+├── dns/        # 域名与 DNS 报文编解码
+├── net/        # 端点、预算、取消及普通与加密传输
+├── app/        # 查询、回退、比较、诊断与追踪
+└── report/     # JSON 序列化与原子文件保存
+tests/          # 冒烟、单元、离线集成及运行时测试
+schemas/        # 报告与诊断配置的 JSON Schema
+examples/       # 诊断配置示例
+docs/           # 使用说明、架构和开发计划
 ```
 
 ## 6. 限制
 
-- `compare` 支持普通 DNS 与 DoH 混合；包含 DoT 的混合诊断使用 `diagnose`。暂不支持其他命令行查询类型、DNSSEC 验证和 IDN 自动转换。
-- 比较按输入顺序逐台执行，每台有独立预算，总耗时可能超过单台超时；差异仅供观察，不代表答案正确性或服务器排名。
-- DoH 使用 POST；DoT 不协商自定义 `dot` ALPN。加密连接失败不回退明文，也不使用代理环境变量。
-- 查询会发送给指定服务器；加密服务器名称的初次解析可能使用本机配置的普通 DNS。
-- Windows 的同步证书检索可能使实际返回晚于查询预算，迟到结果仍判为超时，详见[加密传输边界](docs/network.md#doh-与-dot)。
+- 直接查询类型为 A、AAAA、MX、TXT；不提供 DNSSEC 验证或 IDN 自动转换。
+- 比较和诊断按顺序执行，每台服务器有独立预算，总耗时可能超过单台超时。`compare` 不支持 DoT，含 DoT 的混合目标请使用 `diagnose`。
+- 加密连接严格校验证书和服务器身份，不使用代理环境变量，失败不降级为明文。加密服务器名称的初次解析可能使用本机 DNS。Windows 同步证书检索可能延迟返回，详见[传输与预算](docs/architecture.md#传输与预算)。
+- `trace` 直接通过 UDP/TCP 查询各级服务器，需要相应网络可达。它仅记录本机观察到的一条路径，不能还原其他解析器的缓存和实际查询路径。
 
 ## 7. 文档
 
-设计文档包含后续功能，具体支持范围以本页和程序帮助为准。
-
-- [文档导航](docs/index.md)
-- [构建与测试](docs/build.md)
-- [待办任务](docs/todo.md)
-- [命令行接口](docs/cli.md)
-- [输入校验](docs/validation.md)
-- [代码风格与提交约定](docs/style.md)
+- [文档导航](docs/index.md) · [命令行接口与输入规则](docs/cli.md#输入规则)
+- [架构设计](docs/architecture.md) · [构建与测试](docs/build.md) · [代码风格与提交约定](docs/build.md#开发规范)
+- [当前状态](docs/now.md) · [迭代目标与待办](docs/todo.md)
 
 ## 8. 开源协议
 
