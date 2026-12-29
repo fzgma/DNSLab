@@ -54,12 +54,19 @@ bash "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
 cmake --fresh -S "$dnslab_root" -B "$dnslab_build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON \
+    "-DCMAKE_CXX_FLAGS_RELEASE=-Os -DNDEBUG -ffunction-sections -fdata-sections" \
+    -DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,--gc-sections \
     "-DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
     "-DVCPKG_OVERLAY_TRIPLETS=$dnslab_root/.github/scripts/triplets" \
     -DVCPKG_TARGET_TRIPLET=x64-linux-generic \
     -DVCPKG_HOST_TRIPLET=x64-linux-generic \
     "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$dnslab_root/.github/scripts/toolchains/gcc15.cmake"
 cmake --build "$dnslab_build" --parallel 2
+
+stat -c 'strip 前：%s 字节' "$dnslab_build/dnslab"
+"$dnslab_gcc_prefix/bin/strip" --strip-unneeded "$dnslab_build/dnslab"
+stat -c 'strip 后：%s 字节' "$dnslab_build/dnslab"
 
 # 只打包运行测试所需的产物，避免携带依赖安装目录和完整构建目录。
 dnslab_programs=(dnslab dnslab_tests dnslab_integration_tests)

@@ -31,8 +31,8 @@ flowchart TD
 ## Linux
 
 1. 构建 manylinux 镜像，准备 GCC 15、CMake、Ninja 和固定基线的 vcpkg。
-2. 使用自定义 triplet 和 GCC toolchain 编译 Release，静态链接 C++ 运行库。
-3. 检查 ELF 动态依赖，生成 SHA256 清单，打包程序、两个测试程序、报告 Schema 和版本元数据；测试直接调用程序，无需 Catch2 发现脚本。
+2. 使用自定义 triplet 和 GCC toolchain 编译 Release，静态链接 C++ 运行库。项目启用 `-Os`、链接时优化（LTO）和未引用代码、数据段回收（`--gc-sections`）。
+3. 仅对主程序执行 `strip --strip-unneeded`，记录处理前后的字节数，再检查 ELF 动态依赖、生成 SHA256 清单，打包主程序、两个测试程序、报告 Schema 和版本元数据。测试与发布使用同一份精简后的主程序。
 4. 三个发行版分别下载同一个包，解压并校验 SHA256。
 5. 检查 IPv6 回环，通过运行时 CMake 工程注册已有程序，依次执行三类测试并生成日志和 JUnit。
 
