@@ -286,7 +286,7 @@ void print_attempts(std::FILE* output, std::span<const app::QueryAttempt> attemp
 /// 展示成功查询的上下文、完整响应与尝试记录。
 template <typename Result>
 void print_success(std::FILE* output, std::string_view target, const Result& result) {
-    std::println(output, "目标: {}\n传输: {}\n耗时: {} 毫秒\n响应码: {}\n事务 ID: {}\n截断 TC: {}",
+    std::println(output, "DNS 服务器: {}\n传输: {}\n耗时: {} 毫秒\n响应码: {}\n事务 ID: {}\n截断 TC: {}",
                  target, transport_name(result.transport), milliseconds(result.elapsed),
                  rcode_text(result.response.header.rcode()), result.transaction_id,
                  result.response.header.truncated() ? 1 : 0);
@@ -369,7 +369,7 @@ void print_error(std::FILE* output, std::FILE* errors,
                  const dns::DnsQuestion& question, const app::QueryError& error) {
     const auto transport = error.attempts.empty()
         ? requested_transport : transport_name(error.attempts.back().transport);
-    std::println(output, "目标: {}\n传输: {}\n耗时: {} 毫秒",
+    std::println(output, "DNS 服务器: {}\n传输: {}\n耗时: {} 毫秒",
                  target, transport, milliseconds(error.elapsed));
     print_question(output, question);
     print_attempts(output, error.attempts);

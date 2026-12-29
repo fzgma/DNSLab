@@ -12,7 +12,7 @@
 #include "dns/query_type.hpp"
 #include "net/deadline.hpp"
 #include "net/encrypted_transport.hpp"
-#include "net/endpoint.hpp"
+#include "net/server_endpoint.hpp"
 #include "report/file_writer.hpp"
 #include "report/report.hpp"
 
@@ -228,13 +228,16 @@ int run(std::span<const std::string> arguments, const dnslab::cli::QueryDefaults
     auto* interactive = command.add_subcommand("interactive", "进入交互模式，连续查询并保留会话设置");
     interactive->group("命令");
     interactive->set_help_flag("-h,--help", "显示帮助并退出");
-    interactive->footer("进入后用 server <地址> 设置服务器，输入域名连续查询；help 查看会话命令，exit 或 EOF 退出。");
+    interactive->footer("默认使用系统 DNS，输入域名查询或输入 IP 反向解析；server <地址> 可切换服务器，server system 恢复默认，exit 或 EOF 退出。");
 
-    auto* query = command.add_subcommand("query", "通过 UDP、TCP、HTTPS 或 TLS 查询一个 DNS 服务器");
-    query->group("命令");
-    // CLI11 在复制选项默认分组前创建继承的帮助项，因此这里重建以应用中文分组。
-    query->set_help_flag("-h,--help", "显示帮助并退出");
+    auto* query = command.add_subcommand("query", "查询 DNS 记录，默认使用系统 DNS");
+    auto* reverse = command.add_subcommand("reverse", "反向解析 IPv4 或 IPv6 地址（PTR），默认使用系统 DNS");
+    reverse->footer(R"(示例:
+  dnslab reverse 192.0.2.1
+  dnslab reverse 2001:db8::1 -s 127.0.0.1:5353
+自动转换为 in-addr.arpa 或 ip6.arpa 问题，固定查询 PTR。)");
     query->footer(R"(示例:
+  dnslab query example.com
   dnslab query example.com -s 223.5.5.5
   dnslab query example.com -s 223.5.5.5:5353
   dnslab query example.com -s dns.alidns.com:8443
@@ -251,26 +254,30 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     std::string output_path;
     bool overwrite = false;
 
-    single_value(query->add_option("名称", name, "DNS 域名；根名称使用 '.'"))
-        ->type_name("域名")->required();
-    auto* server_option = single_value(query->add_option(
-        "-s,--server", server_text, "IP[:端口] 使用普通 DNS；域名或 HTTPS 地址使用 DoH"))->type_name("地址");
-    auto* dot_option = single_value(query->add_option(
-        "--dot", dot_text, "DoT 服务器的主机名或 IP，默认端口为 853"))->type_name("主机[:端口]");
-    single_value(query->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
-        ->type_name("A|AAAA|MX|TXT")->default_str("A");
-    auto* transport_option = single_value(query->add_option(
-        "-T,--transport", transport_text, "仅用于 IP 目标：auto 允许 UDP 截断后回退 TCP"))
-        ->type_name("auto|udp|tcp")->default_str("auto");
-    single_value(query->add_option("--timeout-ms", timeout_text, "整个查询的超时预算，单位为毫秒"))
-        ->type_name("100..30000")->default_str("1500");
-    auto* ca_option = single_value(query->add_option(
-        "--ca-file", ca_file, "DoH 或 DoT 使用的 PEM CA 文件，默认使用系统信任"))
-        ->type_name("PEM文件");
-    auto* query_output = single_value(query->add_option(
-        "-o,--output", output_path, "保存完整 JSON 报告，默认拒绝覆盖已有文件"))->type_name("路径");
-    auto* query_force = query->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
-        ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
+    for (auto* owner : {query, reverse}) {
+        owner->group("命令");
+        owner->set_help_flag("-h,--help", "显示帮助并退出");
+        if (owner == reverse) {
+            single_value(owner->add_option("地址", name, "不含端口的 IPv4 或 IPv6 地址"))->type_name("IP")->required();
+        } else {
+            single_value(owner->add_option("名称", name, "DNS 域名；根名称使用 '.'；PTR 也可输入 IP"))->type_name("域名")->required();
+            single_value(owner->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
+                ->type_name("A|AAAA|MX|TXT|PTR")->default_str("A");
+        }
+        auto* server = single_value(owner->add_option("-s,--server", server_text,
+            "默认使用系统 DNS（明文）；IP[:端口] 使用普通 DNS，域名或 HTTPS 地址使用 DoH"))->type_name("地址");
+        single_value(owner->add_option("--dot", dot_text, "DoT 服务器的主机名或 IP，默认端口为 853"))
+            ->type_name("主机[:端口]")->excludes(server);
+        single_value(owner->add_option("-T,--transport", transport_text, "仅用于普通 DNS：auto 允许 UDP 截断后回退 TCP"))
+            ->type_name("auto|udp|tcp")->default_str("auto");
+        single_value(owner->add_option("--timeout-ms", timeout_text, "整个查询的超时预算，单位为毫秒"))
+            ->type_name("100..30000")->default_str("1500");
+        single_value(owner->add_option("--ca-file", ca_file, "DoH 或 DoT 使用的 PEM CA 文件，默认使用系统信任"))
+            ->type_name("PEM文件");
+        single_value(owner->add_option("-o,--output", output_path, "保存完整 JSON 报告，默认拒绝覆盖已有文件"))->type_name("路径");
+        owner->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
+            ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
+    }
 
     auto* compare = command.add_subcommand("compare", "比较多个 DNS 服务器，仅显示参照结果和不同项");
     compare->group("命令");
@@ -285,7 +292,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
         ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)
         ->type_name("地址");
     single_value(compare->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
-        ->type_name("A|AAAA|MX|TXT")->default_str("A");
+        ->type_name("A|AAAA|MX|TXT|PTR")->default_str("A");
     auto* compare_transport_option = single_value(compare->add_option("-T,--transport", transport_text, "仅影响 IP 目标，DoH 始终使用 HTTPS"))
         ->type_name("auto|udp|tcp")->default_str("auto");
     single_value(compare->add_option("--timeout-ms", timeout_text, "每台服务器独立的查询总预算，单位为毫秒"))
@@ -305,7 +312,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     single_value(diagnose->add_option("--profile", profile_path, "读取待比较服务器列表，格式见下方示例"))
         ->type_name("文件")->required();
     single_value(diagnose->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
-        ->type_name("A|AAAA|MX|TXT")->default_str("A");
+        ->type_name("A|AAAA|MX|TXT|PTR")->default_str("A");
     single_value(diagnose->add_option("--timeout-ms", timeout_text, "每目标独立的查询总预算，单位为毫秒"))
         ->type_name("100..30000")->default_str("1500");
     auto* diagnose_output = single_value(diagnose->add_option(
@@ -345,7 +352,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     cli::TraceInputs trace_inputs;
     trace->footer("默认每跳一行并显示最终答案；使用 --verbose 展开过程，-o trace.json 保存完整证据。");
     single_value(trace->add_option("名称", name, "DNS 域名；根名称使用 '.'"))->type_name("域名")->required();
-    single_value(trace->add_option("-t,--type", type_text, "追踪的记录类型"))->type_name("A|AAAA|MX|TXT")->default_str("A");
+    single_value(trace->add_option("-t,--type", type_text, "追踪的记录类型"))->type_name("A|AAAA|MX|TXT|PTR")->default_str("A");
     single_value(trace->add_option("--timeout-ms", timeout_text, "每次 DNS 事务预算，UDP/TCP 共用"))
         ->type_name("100..30000")->default_str("1500");
     for (auto* owner : {trace, diagnose}) {
@@ -388,31 +395,32 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
                                            error.get_exit_code()));
     }
     if (interactive->parsed()) { return cli::run_interactive(); }
-    if (!query->parsed() && !compare->parsed() && !diagnose->parsed() && !trace->parsed()) {
+    auto* single = reverse->parsed() ? reverse : query;
+    if (!single->parsed() && !compare->parsed() && !diagnose->parsed() && !trace->parsed()) {
         std::print("{}", command.help());
         return 0;
     }
-    if ((query_output->count() != 0 || compare_output->count() != 0 || diagnose_output->count() != 0 || trace_output->count() != 0) && output_path.empty()) {
+    if ((single->count("--output") || compare_output->count() || diagnose_output->count() || trace_output->count()) && output_path.empty()) {
         return argument_error("--output 必须指定非空文件路径。");
     }
-    if ((query_force->count() != 0 || compare_force->count() != 0 || diagnose_force->count() != 0 || trace_force->count() != 0) && output_path.empty()) {
+    if ((single->count("--force") || compare_force->count() || diagnose_force->count() || trace_force->count()) && output_path.empty()) {
         return argument_error("--force 必须与 --output 配合使用。");
     }
     if (output_path.find('\0') != std::string::npos) {
         return argument_error("--output 路径不能包含 NUL。");
     }
 
-    if (query->parsed()) {
-        if (server_option->count() + dot_option->count() > 1 ||
-            (server_option->count() + dot_option->count() == 0 && server_text.empty())) {
-            return argument_error("query 必须且只能指定 --server 或 --dot 中的一项。");
-        }
-        if (ca_option->count() != 0 && ca_file.empty()) { return argument_error("--ca-file 必须指定可读的 PEM 文件。"); }
-    }
-
-    type_text = ascii_upper(std::move(type_text));
+    if (single->count("--ca-file") && ca_file.empty()) { return argument_error("--ca-file 必须指定可读的 PEM 文件。"); }
+    type_text = reverse->parsed() ? "PTR" : ascii_upper(std::move(type_text));
     const auto query_type = dns::parse_query_type(type_text);
-    if (!query_type) { return argument_error("--type 只能为 A、AAAA、MX 或 TXT。"); }
+    if (!query_type) { return argument_error("--type 只能为 A、AAAA、MX、TXT 或 PTR。"); }
+    if (*query_type == 12) {
+        if (const auto address = net::parse_ip_address(name)) {
+            name = net::reverse_lookup_name(*address);
+        } else if (reverse->parsed()) {
+            return argument_error("reverse 需要不含端口的 IPv4 或 IPv6 地址。");
+        }
+    }
     app::TransportMode mode;
     if (transport_text == "auto") {
         mode = app::TransportMode::Auto;
@@ -457,22 +465,30 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
         return run_comparison(question, compare_servers, mode, *budget,
                               std::move(report_context), output_path, overwrite, compare_transport_option->count() != 0, compare_ca_option->count() != 0);
     }
-    app::QueryTarget target{"query", net::Endpoint{}, mode, {}};
-    if (dot_option->count() != 0) {
+    report_context.command = single->get_name();
+    app::QueryTarget target{report_context.command, net::Endpoint{}, mode, {}};
+    if (single->count("--dot")) {
         const auto endpoint = net::parse_dot_endpoint(dot_text);
         if (!endpoint) { return argument_error(std::format("TLS 服务器地址无效，字节偏移为 {}。", endpoint.error().offset)); }
         target.endpoint = *endpoint;
-    } else {
+    } else if (single->count("--server") || !server_text.empty()) {
         auto endpoint = net::parse_server_endpoint(server_text);
         if (!endpoint) { return argument_error(std::format("服务器地址无效，字节偏移为 {}。", endpoint.error().offset)); }
         target.endpoint = std::move(*endpoint);
     }
     const bool encrypted = std::holds_alternative<net::EncryptedEndpoint>(target.endpoint);
-    if (encrypted && transport_option->count() != 0) { return argument_error("--transport 只适用于普通 DNS 的 IP 目标。"); }
-    if (!encrypted && ca_option->count() != 0) { return argument_error("--ca-file 只能用于 DoH 或 DoT 目标。"); }
+    if (encrypted && single->count("--transport")) { return argument_error("--transport 只适用于普通 DNS 的 IP 目标。"); }
+    if (!encrypted && single->count("--ca-file")) { return argument_error("--ca-file 只能用于 DoH 或 DoT 目标。"); }
     if (encrypted) {
         target.tls.ca_file = ca_file;
         if (!net::validate_tls_options(target.tls)) { return argument_error("--ca-file 必须是可读、非空且具有证书边界的 PEM 文件。"); }
+    } else if (server_text.empty()) {
+        const auto server = net::system_dns_server();
+        if (!server) {
+            std::println(stderr, "查询失败: 未找到可用的系统 DNS 服务器，请用 -s 或 --dot 指定。");
+            return 1;
+        }
+        target.endpoint = *server;
     }
     report_context.transport = app::target_transport(target);
     report_context.started_at = std::chrono::system_clock::now();

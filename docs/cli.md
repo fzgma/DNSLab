@@ -21,7 +21,7 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 | --- | --- |
 | `--server` / `-s` | 自动识别：IP 为普通 DNS（53），域名/HTTPS 为 DoH（443），均支持端口 |
 | `--dot` | 主机名或 IP 端点，默认端口 853 |
-| `--type` / `-t` | A、AAAA、MX、TXT，默认 A，值忽略大小写 |
+| `--type` / `-t` | A、AAAA、MX、TXT、PTR，默认 A，值忽略大小写；`reverse` 不接受此选项 |
 | `--transport` / `-T` | `auto`、`udp`、`tcp`，默认 `auto`，仅普通 DNS 可用 |
 | `--timeout-ms` | 每台服务器 100–30000 ms，默认 1500 ms |
 | `--ca-file` | DoH/DoT 的 PEM CA 文件 |
@@ -30,11 +30,26 @@ DNSLab 是 Windows 10/11 x64 与 Linux x86_64 的 DNS 命令行工具，用于�
 | `--help` / `-h` | 顶层或子命令帮助 |
 | `--version` / `-V` | 顶层版本 |
 
-`query` 要求一个名称，并从 `--server`、`--dot` 中选一。`compare` 重复 `-s` 指定至少两个不同目标，支持普通 DNS 与 DoH 混合；DoT 保持独立查询入口。其他带值选项重复指定报错。加密单次查询显式指定 `--transport auto` 也报错；混合比较的 `-T` 仅影响其中 IP 目标，全为 DoH 时拒绝显式 `-T`。`compare --ca-file` 应用于全部 DoH 目标，没有 DoH 时拒绝。无参数且输入、输出均为终端时进入交互模式；重定向时显示帮助。
+`query` 要求一个名称，`--server` 和 `--dot` 均可省略，但不能同时使用。`compare` 重复 `-s` 指定至少两个不同目标，支持普通 DNS 与 DoH 混合；DoT 保持独立查询入口。其他带值选项重复指定报错。加密单次查询显式指定 `--transport auto` 也报错；混合比较的 `-T` 仅影响其中 IP 目标，全为 DoH 时拒绝显式 `-T`。`compare --ca-file` 应用于全部 DoH 目标，没有 DoH 时拒绝。无参数且输入、输出均为终端时进入交互模式；重定向时显示帮助。
+
+## 反向解析与系统 DNS
+
+自 v1.1.1 起，`query`、`reverse` 按 **单次 `-s` / `--dot` → 会话 `server` → 系统 DNS** 的顺序选择服务器。v1.0.0 发布附件仍要求显式设置服务器，且没有 `reverse`。
+
+```text
+.\dnslab query example.com
+.\dnslab reverse 192.0.2.34
+.\dnslab reverse 2001:db8::1 -s 127.0.0.1:5353 -o reverse.json
+.\dnslab query 34.2.0.192.in-addr.arpa -t PTR
+```
+
+`reverse` 仅接受不带端口、方括号或区域标识的 IPv4 / IPv6 地址，固定查 PTR，不接受 `-t`，其他选项与 `query` 相同。IPv4 按字节倒序追加 `in-addr.arpa.`，IPv6 展开后按十六进制位倒序追加 `ip6.arpa.`。`-t PTR` 也支持直接输入 IP 或已有的反向域名。报告保存实际问题名称和类型 `12`，PTR 答案以 `name` 表示。没有 PTR 记录并不说明该 IP 不可用。
+
+每次默认查询读取 Windows 活动网络接口的 DNS 配置或 Linux `/etc/resolv.conf` 的 `nameserver`，选取首个支持的地址。使用明文 UDP/TCP 53 直接查询，不模拟系统缓存、分域解析或加密策略；本地代理地址可能不是最终上游。查询成功和失败都显示所选服务器。未找到地址时返回 `1`，不会改用内置公共 DNS。`compare`、`diagnose`、`trace` 的服务器选择方式不变。
 
 ## 交互模式
 
-使用 `.\dnslab interactive` 进入，或在终端中直接运行 `.\dnslab`。会话仅保存在内存中，初始记录类型 A、超时 1500 毫秒，服务器需要先设置。
+使用 `.\dnslab interactive` 进入，或在终端中直接运行 `.\dnslab`。会话仅保存在内存中，初始记录类型 A、超时 1500 毫秒，启动时显示系统 DNS 服务器。
 
 ```text
 dns> server 223.5.5.5
@@ -52,13 +67,15 @@ dns> exit
 | --- | --- |
 | `<域名> [查询选项]` | 使用当前设置查询，等同于 `query <域名>` |
 | `server <地址>` | 校验并设置普通 DNS / DoH 服务器，规则与 `-s` 相同 |
-| `type A\|AAAA\|MX\|TXT` | 设置默认记录类型，忽略大小写 |
+| `<IP>` / `reverse <IP>` | 使用当前服务器反向解析，固定查询 PTR |
+| `server system` | 清除会话服务器，恢复系统 DNS |
+| `type A\|AAAA\|MX\|TXT\|PTR` | 设置默认记录类型，忽略大小写 |
 | `timeout <毫秒>` | 设置默认预算，范围 100–30000 |
 | `show` | 显示当前服务器、类型与超时 |
 | `help [命令]` | 显示会话帮助或现有命令帮助 |
 | `exit` | 退出会话 |
 
-`query`、`compare`、`diagnose`、`trace` 支持原有选项，包括 `--dot` 和报告保存。会话的类型和超时适用于四种命令，服务器仅作为 query 的默认目标；行内选项临时覆盖，不修改会话。compare 仍需显式提供服务器，diagnose 仍需配置文件，trace 使用根提示或显式根地址。
+会话超时适用于全部查询命令，默认类型适用于 `reverse` 以外的查询。会话服务器用于 `query` 和 `reverse`；行内选项临时覆盖，不修改会话。compare 仍需显式提供服务器，diagnose 仍需配置文件，trace 使用根提示或显式根地址。
 
 参数按空白分隔；单引号或双引号可包住带空格的路径，反斜线始终按字面保留，不支持 shell 转义、变量展开或外部命令。参数或查询失败后仍可继续，无效设置不覆盖原值。EOF 正常退出；会话正常退出码为 0，不沿用最后一次查询的错误码。脚本需要逐次退出码时使用单次命令。显式 `interactive` 支持 UTF-8 管道输入，此时不输出提示符。
 
@@ -70,7 +87,7 @@ dns> exit
 | ← / →、Home / End | 移动游标，支持中文输入和删除；长输入水平滚动 |
 | Backspace / Delete | 删除游标前 / 后字符 |
 | Tab | 补全命令、当前命令选项、记录类型、传输及配置/CA/报告路径；有歧义时显示候选 |
-| Ctrl+C | 编辑时清空当前行；查询时取消整条 query / compare / diagnose / trace，保留会话设置并返回提示符 |
+| Ctrl+C | 编辑时清空当前行；查询时取消整条 query / reverse / compare / diagnose / trace，保留会话设置并返回提示符 |
 | Ctrl+D / Ctrl+Z | 空行时退出 |
 
 取消不会继续比较后续服务器或追踪其他分支，也不会把取消结果保存为完整报告。重定向输入按普通 UTF-8 文本读取，不解释方向键和 Tab。
@@ -143,13 +160,13 @@ NXDOMAIN、SERVFAIL、REFUSED 等有效 DNS 响应返回 `0`。比较全部取�
 ## JSON 报告
 
 
-`query` 和 `compare` 都可使用 `-o report.json`，同时保留终端输出。默认拒绝覆盖任何已有目标，`--force` 显式允许替换。单独 `--force` 是参数错误，返回 `2`。保存失败返回 `3`，优先于查询失败。
+`query`、`reverse` 和 `compare` 都可使用 `-o report.json`，同时保留终端输出。默认拒绝覆盖任何已有目标，`--force` 显式允许替换。单独 `--force` 是参数错误，返回 `2`。保存失败返回 `3`，优先于查询失败。
 
 报告先完整写入同目录临时文件，再原子发布。并发创建时只有一个写入者成功，失败时清理本次临时文件，发布前的错误保留原报告。
 
 | 字段 | 含义 |
 | --- | --- |
-| `schema_version`、`tool_version`、`command` | 结构版本、程序版本、query 或 compare |
+| `schema_version`、`tool_version`、`command` | 结构版本、程序版本、query、reverse 或 compare |
 | `started_at`、`duration_ms` | UTC RFC 3339 开始时间、查询或比较耗时，不计终端展示和文件保存 |
 | `query`、`options` | 名称、数字类型和 class，超时、请求传输、CA 文件 |
 | `results` | 按输入顺序保留全部成功及失败项 |
@@ -158,7 +175,7 @@ NXDOMAIN、SERVFAIL、REFUSED 等有效 DNS 响应返回 `0`。比较全部取�
 
 名称使用 DNS 字节转义文本，类型与 class 保留数字，记录保存 TTL、`rdata_kind` 和 `value`。未知 RDATA 的值包含 `length` 和十六进制 `hex`。错误使用稳定字符串代码，保留系统码、后端码、HTTP 状态、阶段和偏移。
 
-单服务器 query 和仅普通 DNS 的 compare 继续使用 [report-v1.schema.json](../schemas/report-v1.schema.json)。compare 包含任意 DoH 目标时使用 [report-v2.schema.json](../schemas/report-v2.schema.json)，`schema_version=2`、`options.transport=mixed`，并用 `options.plain_transport` 保存普通目标请求模式；CA 文件设置和全部实际结果均保留。两份 Schema 均可从[源码仓库](../schemas/)获取，GitHub Release 仅附主程序。
+单服务器 query、reverse 和仅普通 DNS 的 compare 继续使用 [report-v1.schema.json](../schemas/report-v1.schema.json)。compare 包含任意 DoH 目标时使用 [report-v2.schema.json](../schemas/report-v2.schema.json)，`schema_version=2`、`options.transport=mixed`，并用 `options.plain_transport` 保存普通目标请求模式；CA 文件设置和全部实际结果均保留。两份 Schema 均可从[源码仓库](../schemas/)获取，GitHub Release 仅附主程序。
 
 ## 解析差异诊断
 
@@ -235,7 +252,7 @@ v1.1.0 开发版支持 `diagnose --trace`（v1.0.0 发布附件不含此选项�
 .\dnslab trace www.example.test --root 127.0.0.1:1053 --authority-port 1053
 ```
 
-`trace` 接受 A/AAAA/MX/TXT，使用普通 UDP，收到有效匹配的截断响应后回退 TCP；全部请求关闭 RD。默认从内置 13 组根服务器 IPv4/IPv6 提示开始，地址族交错排列，不使用系统 DNS 或递归服务器查 NS 地址。`--root` 可重复指定最多 26 个不同 IP 端点，替代全部内置提示，适合私有根和本地实验。此模式逐跳查询完整目标名称，不做 QNAME 最小化。
+`trace` 接受 A/AAAA/MX/TXT/PTR，使用普通 UDP，收到有效匹配的截断响应后回退 TCP；全部请求关闭 RD。默认从内置 13 组根服务器 IPv4/IPv6 提示开始，地址族交错排列，不使用系统 DNS 或递归服务器查 NS 地址。`--root` 可重复指定最多 26 个不同 IP 端点，替代全部内置提示，适合私有根和本地实验。此模式逐跳查询完整目标名称，不做 QNAME 最小化。
 
 | 选项 | 默认值与含义 |
 | --- | --- |
@@ -262,6 +279,6 @@ v1.1.0 开发版支持 `diagnose --trace`（v1.0.0 发布附件不含此选项�
 
 ## 功能边界
 
-当前直接查询类型为 A/AAAA/MX/TXT，普通 DNS 与 DoH 比较由 `compare` 提供，含 DoT 的混合诊断由 `diagnose` 提供；`trace` 支持委派与 CNAME 追踪，普通 `query` 不主动追踪 CNAME。DNSSEC 验证和 IDN 转换尚未提供。更多类型、多轮采样、历史报告、批量输入和并发属于长期候选。
+当前直接查询类型为 A/AAAA/MX/TXT/PTR，普通 DNS 与 DoH 比较由 `compare` 提供，含 DoT 的混合诊断由 `diagnose` 提供；`trace` 支持委派与 CNAME 追踪，普通 `query` 不主动追踪 CNAME。DNSSEC 验证和 IDN 转换尚未提供。更多类型、多轮采样、历史报告、批量输入和并发属于长期候选。
 
-查询发送给用户指定的服务器，工具不收集遥测。系统 DNS/Hosts/路由修改、自动发现服务器、扫描、递归解析器和公共 DNS 排名不在项目范围内。
+工具只读取系统 DNS 地址，不修改系统 DNS、Hosts 或路由，不收集遥测。扫描、递归解析器和公共 DNS 排名不在项目范围内。

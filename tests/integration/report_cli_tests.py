@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import copy
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -196,6 +197,33 @@ def report_mx_txt_records_and_wire_compatibility():
                 item = document["results"][0]["answers"][0]
                 require(item["rdata_kind"] == "opaque" and item["value"] == {"length": len(data), "hex": data.hex()},
                         "新增类型没有遵守既有报告契约")
+
+
+@case
+def report_reverse_ipv4_ipv6_and_ptr():
+    with tempfile.TemporaryDirectory() as directory:
+        for index, (command, address) in enumerate((("reverse", "192.0.2.34"), ("reverse", "2001:DB8::ab"),
+                                                    ("query", "::ffff:192.0.2.34"))):
+            name = ipaddress.ip_address(address).reverse_pointer
+            wire = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\0"
+
+            def reply(query):
+                require(query[12:] == wire + struct.pack("!HH", 12, 1), query.hex())
+                first = plain.record(b"\xc0\x0c", 12, plain.QUESTION_NAME)
+                pointer = struct.pack("!H", 0xc000 | (len(query) + 12))
+                second = plain.record(b"\xc0\x0c", 12, b"\x03www" + pointer)
+                return plain.response(query, [first, second])
+
+            path = Path(directory) / f"ptr-{index}.json"
+            options = ["-t", "ptr"] if command == "query" else []
+            with udp_server(reply) as endpoint:
+                result = run([command, address, *options, "-s", endpoint, "-o", path])
+            require(f"DNS 服务器: {endpoint}" in result.stdout and "PTR www.example.com." in result.stdout, result.stdout)
+            document = load_report(path)
+            require(document["command"] == command and document["query"] == {"name": name + ".", "type": 12, "class": 1}, document)
+            item = document["results"][0]
+            require(item["server"] == endpoint and [record["value"] for record in item["answers"]] ==
+                    ["example.com.", "www.example.com."], item)
 
 
 @case

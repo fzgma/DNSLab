@@ -68,6 +68,16 @@ TEST_CASE("交互补全按命令上下文和文件路径定位", "[interactive]"
         CHECK(editor.complete() == std::vector<std::string>{"--profile"});
         CHECK(editor.line() == "diagnose example.com --profile ");
     }
+    SECTION("反向解析和系统 DNS 补全") {
+        editor.insert("rev");
+        CHECK(editor.complete() == std::vector<std::string>{"reverse"});
+        editor.insert("::1 --dot");
+        CHECK(editor.complete() == std::vector<std::string>{"--dot"});
+        editor.clear(); editor.insert("192.0.2.1 --ty");
+        CHECK(editor.complete().empty());
+        editor.clear(); editor.insert("server sys");
+        CHECK(editor.complete() == std::vector<std::string>{"system"});
+    }
     SECTION("诊断追加追踪及其限制") {
         editor.insert("diagnose example.com --tra");
         CHECK(editor.complete() == std::vector<std::string>{"--trace"});

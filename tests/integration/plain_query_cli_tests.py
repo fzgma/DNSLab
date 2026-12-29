@@ -188,13 +188,13 @@ def interactive_session(lines, expected_code=0):
 def interactive_settings_errors_and_eof():
     """无效设置不覆盖会话，语法错误后继续，EOF 与显式退出均正常结束。"""
     result = interactive_session([
-        "", "show", "example.com", "server dns.alidns.com:8443", "type aaaa", "timeout 0100",
+        "", "show", "help reverse", "server dns.alidns.com:8443", "type aaaa", "timeout 0100",
         "server 223.5.5.999", "type SRV", "timeout 99", "server", "type A extra",
         'server "unterminated', "interactive", "exit extra", "show",
         "help", "help query", "query --help", "help compare", "help diagnose", "help trace",
         "compare example.com", "diagnose example.com", "trace bad..name", "show",
     ])
-    require("请先使用 server" in result.stderr, "首次查询没有提示设置服务器")
+    require("DNS 服务器：" in result.stdout and "系统默认" in result.stdout and "PTR" in result.stdout, result.stdout)
     require("引号未闭合" in result.stderr, "没有检测未闭合引号")
     require(result.stderr.count("参数错误:") >= 10, "无效会话输入未被拒绝")
     require(result.stdout.rstrip().endswith("类型：AAAA；超时：100 毫秒"),
@@ -202,7 +202,7 @@ def interactive_settings_errors_and_eof():
     require("https://dns.alidns.com:8443/dns-query" in result.stdout, "DoH 未规范化")
     require("--profile" in result.stdout and "--root" in result.stdout, "完整命令帮助没有复用")
     result = interactive_session(["show", "exit", "type AAAA", "show"])
-    require("未设置" in result.stdout and "类型：A；超时：1500" in result.stdout, "会话设置泄漏到新进程")
+    require("系统默认" in result.stdout and "类型：A；超时：1500" in result.stdout, "会话设置泄漏到新进程")
     require("AAAA" not in result.stdout, "exit 后仍执行了输入")
 
 
@@ -244,6 +244,26 @@ def interactive_queries_overrides_and_reports():
 
 
 @case
+def interactive_reverse_and_system_reset():
+    with bind_socket(socket.SOCK_DGRAM) as default, bind_socket(socket.SOCK_DGRAM) as alternate:
+        def serve(_deadline):
+            for server in (default, alternate, default):
+                query, sender = server.recvfrom(65535)
+                require(query[12:] == b"\x011\x012\x010\x03192\x07in-addr\x04arpa\0\0\x0c\0\x01", query.hex())
+                server.sendto(response(query, [record(b"\xc0\x0c", 12, QUESTION_NAME)]), sender)
+
+        with worker(serve):
+            result = interactive_session([
+                "type AAAA", f"server {endpoint(default)}", "reverse 192.0.2.1",
+                f"192.0.2.1 -s {endpoint(alternate)}", "192.0.2.1", "server system", "show", "exit",
+            ])
+        require(not result.stderr and result.stdout.count("PTR example.com.") == 3, result)
+        require(result.stdout.count(f"DNS 服务器: {endpoint(default)}") == 2, result.stdout)
+        require(f"DNS 服务器: {endpoint(alternate)}" in result.stdout, result.stdout)
+        require("系统默认" in result.stdout.splitlines()[-2] and "类型：AAAA" in result.stdout.splitlines()[-1], result.stdout)
+
+
+@case
 def interactive_terminal_keys_and_cancellation():
     """真实终端验证历史、补全、草稿、Unicode 和 UDP/TCP/比较/诊断/追踪取消。"""
     from terminal_fixture import TerminalProcess
@@ -263,7 +283,7 @@ def interactive_terminal_keys_and_cancellation():
         terminal.send("\x03")
         start = len(terminal.output)
         terminal.send("show\r")
-        terminal.expect("服务器：未设置", start)
+        terminal.expect("系统默认", start)
         terminal.send("diag\t--help\r")
         terminal.expect("--profile")
         with (bind_socket(socket.SOCK_DGRAM) as silent,
@@ -331,7 +351,7 @@ def plain_udp_records_and_sections():
         result = udp_exchange(lambda query: answer_response(query, kind),
                               "--transport", "udp", "--type", option,
                               record_type=28 if kind == "AAAA" else 1)
-        for text in ("目标: 127.0.0.1:", "传输: udp", "耗时:",
+        for text in ("DNS 服务器: 127.0.0.1:", "传输: udp", "耗时:",
                      "响应码: NOERROR (0)", "问题: example.com. IN", "尝试: 1"):
             require(text in result.stdout, f"缺少输出 {text!r}: {result.stdout}")
         if kind == "A":

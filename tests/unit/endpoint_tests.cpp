@@ -21,6 +21,18 @@ void check_error(std::string_view input, EndpointInputErrorCode code,
     CHECK(result.error().offset == offset);
 }
 
+TEST_CASE("反向查询只接受裸 IP 并按地址族倒序生成名称", "[endpoint][reverse]") {
+    for (const auto invalid : {"", "host", "127.1", "192.0.2.1:53", "[::1]:53", "fe80::1%1"}) {
+        CHECK_FALSE(parse_ip_address(invalid));
+    }
+    const auto v4 = parse_ip_address("192.0.2.34");
+    REQUIRE(v4);
+    CHECK(reverse_lookup_name(*v4) == "34.2.0.192.in-addr.arpa.");
+    const auto v6 = parse_ip_address("2001:DB8::aB");
+    REQUIRE(v6);
+    CHECK(reverse_lookup_name(*v6) == "b.a.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.");
+}
+
 TEST_CASE("IP 端点解析与规范化", "[endpoint][ipv4][ipv6][format]") {
     SECTION("IPv4 端点保留地址字节并规范化显式端口") {
         for (const auto input : {"192.0.2.1", "192.0.2.1:53", "192.0.2.1:00053"}) {

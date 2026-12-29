@@ -23,7 +23,7 @@
 
 ## 查询流程
 
-CLI 的 `-s` 统一交给 `net::parse_server_endpoint`：完整 IP 端点走普通 DNS，域名/HTTPS 地址复用 DoH 规范化，不按端口探测协议。`--dot` 保持独立。`QueryTarget` / `query_target` 统一执行普通与加密查询，供 query、混合 compare 和 diagnose 共用。`compare_targets` 完整预检、去重后再查询全部目标；原 `compare_servers` 仍保留普通端点接口。
+CLI 的 `-s` 统一交给 `net::parse_server_endpoint`：完整 IP 端点走普通 DNS，域名/HTTPS 地址复用 DoH 规范化，不按端口探测协议。`--dot` 保持独立。`QueryTarget` / `query_target` 统一执行普通与加密查询，供 query、reverse、混合 compare 和 diagnose 共用。单服务器命令未显式指定目标时先采用会话设置，否则从 Windows `GetAdaptersAddresses` 或 Linux `/etc/resolv.conf` 读取 DNS 地址。`reverse` 将 IPv4 字节或 IPv6 半字节倒序，构造 PTR 问题后复用单次查询流程。`compare_targets` 完整预检、去重后再查询全部目标；原 `compare_servers` 仍保留普通端点接口。
 
 1. 命令行预检名称、目标、选项、预算及 CA 文件，应用层复核公开接口参数。
 2. 创建绝对截止时间，编码问题并准备事务 ID。普通查询及 DoT 默认生成 ID，DoH 默认使用零，也可由调用方指定。
@@ -41,8 +41,8 @@ CLI 的 `-s` 统一交给 `net::parse_server_endpoint`：完整 IP 端点走普�
 - 输入字符限制见功能说明。报文标签保留任意原始字节，比较仅折叠 ASCII 大小写，显示补尾点并将特殊字节转义为反斜线加三位十进制数字。
 - 压缩指针相对完整报文起点，仅接受向后引用。迭代解码并记录已访问位置，检查循环、越界、保留编码和展开长度。原位置消耗 `consumed` 与展开长度独立计算。
 - Header 为 12 字节，完整消息上限 65535 字节。按问题、回答、权威、附加区顺序解析，逐字段检查长度，拒绝计数不符及尾随字节，分配不依赖未验证的计数。
-- IN A/AAAA 的 RDATA 必须为 4/16 字节。CNAME/NS 从完整报文解码名称，实际消耗必须等于 RDLENGTH。SOA 解码两个名称和五个 32 位字段，原路径严格限制在 RDATA 内；NS/SOA 同时保存原始 RDATA 以兼容旧报告。IN MX 解码优先级和压缩交换机名称；IN TXT 解码一个或多个长度前缀字符串，保留空分段与任意字节，拒绝越过 RDLENGTH。MX/TXT 同时保存原始 RDATA 供既有报告序列化。其他数据保留原始类型、class 和不透明字节。
-- 查询编码支持单个 IN A/AAAA/MX/TXT/NS/SOA 问题，命令行支持 A/AAAA/MX/TXT；TXT 名称预检额外接受下划线，QNAME 无压缩，RD 可设置。错误保存稳定代码和相对整包的偏移，输入错误偏移相对原始输入。
+- IN A/AAAA 的 RDATA 必须为 4/16 字节。CNAME/NS/PTR 从完整报文解码名称，实际消耗必须等于 RDLENGTH。SOA 解码两个名称和五个 32 位字段，原路径严格限制在 RDATA 内；NS/SOA 同时保存原始 RDATA 以兼容旧报告。IN MX 解码优先级和压缩交换机名称；IN TXT 解码一个或多个长度前缀字符串，保留空分段与任意字节，拒绝越过 RDLENGTH。MX/TXT 同时保存原始 RDATA 供既有报告序列化。其他数据保留原始类型、class 和不透明字节。
+- 查询编码支持单个 IN A/AAAA/MX/TXT/PTR/NS/SOA 问题，命令行支持 A/AAAA/MX/TXT/PTR；TXT 名称预检额外接受下划线，QNAME 无压缩，RD 可设置。错误保存稳定代码和相对整包的偏移，输入错误偏移相对原始输入。
 
 `DnsMessage` 保存 Header 和四个独立集合，`RData` 使用 A、AAAA、名称、SOA、MX、TXT 与不透明数据的 variant。详细类型和错误枚举见 [DNS 源码](../src/dns/)。
 
@@ -90,7 +90,7 @@ Windows Schannel 的同步证书检索可能晚于查询预算返回，返回后
 
 ## 文件保存
 
-query 及仅普通 DNS 的 compare 保留报告版本一；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。独立 diagnose/trace 继续使用各自的版本一 Schema；联动报告使用 diagnosis-v2，通过 `$id` 引用两份版本一契约。MX/TXT 在终端结构化显示，所有既有报告均保留它们的原始 RDATA，Schema 只扩展用户查询类型枚举，报告版本和记录表示不变。
+query、reverse 及仅普通 DNS 的 compare 使用报告版本一。PTR 与 CNAME 共用 `name` 记录表示，reverse 的问题类型固定为 12；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。独立 diagnose/trace 继续使用各自的版本一 Schema；联动报告使用 diagnosis-v2，通过 `$id` 引用两份版本一契约。MX/TXT 在终端结构化显示，所有既有报告均保留它们的原始 RDATA，Schema 只扩展用户查询类型枚举，报告版本和记录表示不变。
 
 命令入口记录查询条件和 UTC 开始时间，报告模块复用查询结果及尝试模型生成 JSON，覆盖普通、加密及比较结果。nlohmann_json 负责序列化和转义。[Schema](../schemas/) 随本地构建产物提供，GitHub Release 的两个主程序附件不包含 Schema。
 

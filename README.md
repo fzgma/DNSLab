@@ -13,7 +13,7 @@ DNSLab 是面向 Windows 10/11 x64 和 Linux x86_64 的 C++23 DNS 命令行工�
 | `diagnose` | 按配置查询普通 DNS、DoH 和 DoT 目标，按答案分组，列出差异及对应的查询证据 |
 | `trace` | 从根逐级追踪委派、NS 地址和 CNAME，保留失败分支与权威否定响应 |
 
-四个查询类命令都可用 `-o` 保存 JSON 报告。比较和诊断不会因单台服务器失败而中止，也不根据多数票判定答案是否正确。
+以上是 v1.0.0 的命令，当前开发版还支持 [反向解析 `reverse`](#系统-dns-和反向解析v111-开发版)。所有查询类命令都可用 `-o` 保存 JSON 报告。比较和诊断不会因单台服务器失败而中止，也不根据多数票判定答案是否正确。
 
 ## 2. 快速开始
 
@@ -40,7 +40,7 @@ chmod +x ./dnslab
 
 ### 交互查询
 
-输入和输出均为终端时，直接运行程序也会进入交互模式。先设置服务器，再输入域名：
+输入和输出均为终端时，直接运行程序也会进入交互模式。v1.0.0 需先设置服务器，v1.1.1 起可直接输入域名或 IP：
 
 ```text
 dns> server 1.1.1.1
@@ -78,9 +78,21 @@ Release 附件不含配置文件和 [JSON Schema](schemas/)。将[示例配置](
 
 在源码仓库根目录可直接使用 `--profile examples/resolvers.json`。配置支持 `auto`、`udp`、`tcp`、`doh`、`dot`，详见[解析差异诊断](docs/cli.md#解析差异诊断)。
 
-### 诊断与追踪联动（v1.1.0 开发版）
+### 系统 DNS 和反向解析（v1.1.1 开发版）
 
-从当前源码构建后，`--version` 输出 `DNSLab 1.1.0`。可在诊断结束时追加一次委派追踪，逐组对照本机查询到的权威答案。**v1.0.0 发布附件不支持此选项。**
+以下功能需从源码构建，`--version` 输出 `DNSLab 1.1.1`。`query` 和 `reverse` 默认向系统配置的首个可用 DNS 地址发送明文 UDP/TCP 查询，输出显示实际服务器。可用 `-s` 或 `--dot` 覆盖。
+
+```powershell
+.\dnslab query example.com
+.\dnslab reverse 192.0.2.1
+.\dnslab reverse 2001:db8::1 -s 1.1.1.1 -o reverse.json
+```
+
+交互模式可直接输入域名或 IP，`show` 查看当前服务器，`server system` 恢复系统默认值。详见[反向解析与系统 DNS](docs/cli.md#反向解析与系统-dns)。
+
+### 诊断与追踪联动（自 v1.1.0 起）
+
+可在诊断结束时追加一次委派追踪，逐组对照本机查询到的权威答案。**v1.0.0 发布附件不支持此选项。**
 
 ```powershell
 .\dnslab diagnose example.com --profile examples/resolvers.json --trace -o combined.json
@@ -95,13 +107,13 @@ Release 附件不含配置文件和 [JSON Schema](schemas/)。将[示例配置](
 | `--help` | `-h` | 查看顶层或子命令帮助 |
 | `--version` | `-V` | 查看程序版本 |
 | `--server <endpoint>` | `-s` | IP 使用普通 DNS，域名或 HTTPS 地址使用 DoH；`compare` 至少指定两个不同目标 |
-| `--dot <host[:port]>` | — | 为 `query` 指定 DoT 服务器，与 `-s` 二选一 |
-| `--type A\|AAAA\|MX\|TXT` | `-t` | 记录类型，默认 A |
+| `--dot <host[:port]>` | — | 为 `query` 或 `reverse` 指定 DoT 服务器，与 `-s` 互斥 |
+| `--type A\|AAAA\|MX\|TXT\|PTR` | `-t` | 默认 A；v1.1.1 起支持 PTR，`reverse` 固定为 PTR |
 | `--transport auto\|udp\|tcp` | `-T` | 普通 DNS 的传输方式，默认在有效 UDP 截断响应后回退 TCP |
 | `--timeout-ms <n>` | — | 单目标预算，`trace` 中为单次事务预算；默认 1500 毫秒 |
 | `--total-timeout-ms <n>` | — | `trace` 全程预算，默认 15000 毫秒 |
 | `--verbose` | `-v` | 展开 `trace` 每跳的完整响应和尝试过程 |
-| `--ca-file <path>` | — | 为 `query` 或 `compare` 的加密查询指定 CA 文件 |
+| `--ca-file <path>` | — | 为 `query`、`reverse` 或 `compare` 的加密查询指定 CA 文件 |
 | `--output <path>` | `-o` | 保存 JSON 报告，默认拒绝覆盖 |
 | `--force` | `-f` | 配合 `--output` 允许覆盖 |
 
@@ -131,7 +143,7 @@ docs/           # 使用说明、架构和开发计划
 
 ## 6. 限制
 
-- 直接查询类型为 A、AAAA、MX、TXT；不提供 DNSSEC 验证或 IDN 自动转换。
+- 直接查询类型为 A、AAAA、MX、TXT，v1.1.1 起另支持 PTR；不提供 DNSSEC 验证或 IDN 自动转换。
 - 比较和诊断按顺序执行，每台服务器有独立预算，总耗时可能超过单台超时。`compare` 不支持 DoT，含 DoT 的混合目标请使用 `diagnose`。
 - 加密连接严格校验证书和服务器身份，不使用代理环境变量，失败不降级为明文。加密服务器名称的初次解析可能使用本机 DNS。Windows 同步证书检索可能延迟返回，详见[传输与预算](docs/architecture.md#传输与预算)。
 - `trace` 直接通过 UDP/TCP 查询各级服务器，需要相应网络可达。它仅记录本机观察到的一条路径，不能还原其他解析器的缓存和实际查询路径。

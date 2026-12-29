@@ -57,6 +57,9 @@ struct EndpointListError {
 [[nodiscard]] std::expected<Endpoint, EndpointInputError>
 parse_endpoint(std::string_view input);
 
+[[nodiscard]] std::optional<IpAddress> parse_ip_address(std::string_view input);
+[[nodiscard]] std::string reverse_lookup_name(const IpAddress& address);
+
 /// 输出带端口的规范端点，IPv6 使用方括号和小写十六进制。
 [[nodiscard]] std::string format_endpoint(const Endpoint& endpoint);
 

@@ -127,8 +127,8 @@ parse_record(std::span<const std::byte> packet, std::size_t& cursor) {
             position += length;
         }
         rdata = std::move(text);
-    } else if (*type == 5 || *type == 2) {
-        // CNAME/NS 可跨字段引用名称，但原路径消费长度必须与 RDLENGTH 完全相同。
+    } else if (*type == 5 || *type == 2 || *type == 12) {
+        // CNAME/NS/PTR 可跨字段引用名称，但原路径消费长度必须与 RDLENGTH 完全相同。
         auto name = decode_name(packet, rdata_start);
         if (!name) {
             return std::unexpected(name.error());

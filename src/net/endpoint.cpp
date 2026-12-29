@@ -229,6 +229,32 @@ std::expected<Endpoint, EndpointInputError> parse_endpoint(std::string_view inpu
     return endpoint;
 }
 
+std::optional<IpAddress> parse_ip_address(std::string_view input) {
+    if (input.find('\0') != std::string_view::npos) { return std::nullopt; }
+    if (input.contains(':')) { return parse_ipv6(input); }
+    return parse_ipv4(input);
+}
+
+std::string reverse_lookup_name(const IpAddress& address) {
+    std::string name;
+    if (const auto* v4 = std::get_if<Ipv4Address>(&address)) {
+        for (auto it = v4->rbegin(); it != v4->rend(); ++it) {
+            name += std::to_string(std::to_integer<unsigned>(*it)) + '.';
+        }
+        return name + "in-addr.arpa.";
+    }
+    constexpr std::string_view hex = "0123456789abcdef";
+    const auto& v6 = std::get<Ipv6Address>(address);
+    for (auto it = v6.rbegin(); it != v6.rend(); ++it) {
+        const auto byte = std::to_integer<unsigned>(*it);
+        name += hex[byte & 15U];
+        name += '.';
+        name += hex[byte >> 4U];
+        name += '.';
+    }
+    return name + "ip6.arpa.";
+}
+
 /// 将二进制地址转换为稳定文本，并显式追加端口。
 std::string format_endpoint(const Endpoint& endpoint) {
     std::string result;

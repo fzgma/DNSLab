@@ -14,6 +14,7 @@
     "command": {
       "enum": [
         "query",
+        "reverse",
         "compare"
       ]
     },
@@ -86,6 +87,10 @@
   "additionalProperties": false,
   "allOf": [
     {
+      "if": {"properties": {"command": {"const": "reverse"}}},
+      "then": {"properties": {"query": {"properties": {"type": {"const": 12}}}}}
+    },
+    {
       "properties": {
         "query": {
           "properties": {
@@ -94,7 +99,8 @@
                 1,
                 28,
                 15,
-                16
+                16,
+                12
               ]
             },
             "class": {
@@ -108,7 +114,7 @@
       "if": {
         "properties": {
           "command": {
-            "const": "query"
+            "enum": ["query", "reverse"]
           }
         }
       },
@@ -357,7 +363,7 @@
           "then": {
             "properties": {
               "type": {
-                "const": 5
+                "enum": [5, 12]
               }
             }
           }

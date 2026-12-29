@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DNSLab VERSION 1.1.0 LANGUAGES CXX)
+project(DNSLab VERSION 1.1.1 LANGUAGES CXX)
 
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -143,7 +143,7 @@ target_compile_features(dnslab_core PUBLIC cxx_std_23)
 target_link_libraries(dnslab_core PUBLIC ${dnslab_print_libraries} nlohmann_json::nlohmann_json)
 target_link_libraries(dnslab_core PRIVATE ${dnslab_curl_target})
 if(WIN32)
-    target_link_libraries(dnslab_core PUBLIC ws2_32)
+    target_link_libraries(dnslab_core PUBLIC ws2_32 PRIVATE iphlpapi)
     target_compile_definitions(dnslab_core PRIVATE CURL_STATICLIB)
     if(MINGW)
         # 同时静态链接 libstdc++、libgcc、winpthread，系统导入库仍由 Windows 提供。

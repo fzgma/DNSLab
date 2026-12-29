@@ -9,6 +9,8 @@ namespace dnslab::net {
 
 using ServerEndpoint = std::variant<Endpoint, EncryptedEndpoint>;
 
+[[nodiscard]] std::optional<Endpoint> system_dns_server();
+
 struct ServerInputError { std::size_t offset{}; };
 
 /// IP 端点识别为普通 DNS，域名/HTTPS 地址识别为 DoH；不依据端口猜测协议。

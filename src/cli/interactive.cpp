@@ -53,28 +53,38 @@ std::expected<std::vector<std::string>, std::string_view> split_line(std::string
 
 /// 展示简短的会话命令及默认值覆盖规则。
 void print_help() {
-    std::println(R"(输入域名直接查询；首次查询前用 server 设置服务器。
-  server <地址>       IP 使用普通 DNS，域名/HTTPS 使用 DoH，可带端口
-  type A|AAAA|MX|TXT  设置默认记录类型
-  timeout <毫秒>      设置超时，范围 100..30000
-  show                查看会话设置
-  query / compare / diagnose / trace  使用现有命令
-  help [命令]         查看帮助
-  exit                退出（EOF 同样退出）
-行内参数仅影响本次；type 与 timeout 适用于四种命令，server 仅用于 query。
+    std::println(R"(输入域名直接查询，输入 IPv4/IPv6 地址反向解析；默认使用系统 DNS。
+  server <地址>           IP 使用普通 DNS，域名/HTTPS 使用 DoH，可带端口
+  server system           恢复系统 DNS
+  type A|AAAA|MX|TXT|PTR  设置默认记录类型
+  timeout <毫秒>          设置超时，范围 100..30000
+  show                    查看会话设置
+  query / reverse / compare / diagnose / trace  使用现有命令
+  help [命令]             查看帮助
+  exit                    退出（EOF 同样退出）
+行内参数仅影响本次；server 仅用于 query 和 reverse，reverse 固定查询 PTR。
 带空格路径使用单引号或双引号；反斜线不转义，不执行 shell 命令。
 ↑/↓ 浏览历史，Tab 补全，←/→、Home/End 编辑；Ctrl+C 取消输入或当前任务。)");
 }
 
-/// 显示规范化服务器及当前类型、超时，不显示空白的隐式服务器。
+void show_server(const QueryDefaults& settings) {
+    if (!settings.server.empty()) {
+        std::println("DNS 服务器：{}", settings.server);
+    } else if (const auto server = net::system_dns_server()) {
+        std::println("DNS 服务器：{}（系统默认）", net::format_endpoint(*server));
+    } else {
+        std::println("DNS 服务器：系统默认不可用，请用 server <地址> 指定。");
+    }
+}
+
 void show_settings(const QueryDefaults& settings) {
-    std::println("服务器：{}", settings.server.empty() ? "未设置" : settings.server);
+    show_server(settings);
     std::println("类型：{}；超时：{} 毫秒", settings.type, settings.timeout);
 }
 
 /// 判断是否为可在交互中复用的业务命令，避免嵌套会话。
 bool business_command(std::string_view name) {
-    return name == "query" || name == "compare" || name == "diagnose" || name == "trace";
+    return name == "query" || name == "reverse" || name == "compare" || name == "diagnose" || name == "trace";
 }
 
 /// 执行一行并维护会话设置；返回 true 表示用户显式退出。
@@ -89,7 +99,7 @@ bool execute_line(std::vector<std::string> words, QueryDefaults& settings) {
             run_command(std::vector<std::string>{words[1], "--help"});
             return false;
         }
-        std::println(stderr, "参数错误: 使用 help 或 help query|compare|diagnose|trace。");
+        std::println(stderr, "参数错误: 使用 help 或 help query|reverse|compare|diagnose|trace。");
         return false;
     }
     if (name == "server" || name == "type" || name == "timeout" || name == "show" || name == "exit") {
@@ -98,15 +108,19 @@ bool execute_line(std::vector<std::string> words, QueryDefaults& settings) {
             return false;
         }
         if (name == "server") {
-            const auto endpoint = net::parse_server_endpoint(words[1]);
-            if (!endpoint) { std::println(stderr, "参数错误: 服务器地址无效。"); return false; }
-            settings.server = net::format_server_endpoint(*endpoint);
-            std::println("服务器：{}", settings.server);
+            if (words[1] == "system") {
+                settings.server.clear();
+            } else {
+                const auto endpoint = net::parse_server_endpoint(words[1]);
+                if (!endpoint) { std::println(stderr, "参数错误: 服务器地址无效。"); return false; }
+                settings.server = net::format_server_endpoint(*endpoint);
+            }
+            show_server(settings);
         } else if (name == "type") {
             auto type = words[1];
             for (auto& byte : type) { if (byte >= 'a' && byte <= 'z') { byte = static_cast<char>(byte - 'a' + 'A'); } }
             if (!dns::parse_query_type(type)) {
-                std::println(stderr, "参数错误: 类型只能为 A、AAAA、MX 或 TXT。"); return false;
+                std::println(stderr, "参数错误: 类型只能为 A、AAAA、MX、TXT 或 PTR。"); return false;
             }
             settings.type = std::move(type);
             std::println("类型：{}", settings.type);
@@ -119,17 +133,12 @@ bool execute_line(std::vector<std::string> words, QueryDefaults& settings) {
         return false;
     }
     if (!business_command(name)) {
-        if (!dns::parse_ascii_name(name, true) || name == "interactive") {
-            std::println(stderr, "参数错误: 未知命令或无效域名，输入 help 查看用法。");
-            return false;
-        }
-        words.insert(words.begin(), "query");
-    }
-    if (words.front() == "query" && settings.server.empty()) {
-        // 完整命令可以显式指定目标；是否缺失仍由共用解析器校验。
-        // 裸域名同样走该校验，补充可操作的会话设置提示。
-        if (words.size() == 2 && dns::parse_ascii_name(words[1], true)) {
-            std::println(stderr, "参数错误: 请先使用 server <地址>，或在 query 中指定 -s / --dot。");
+        if (net::parse_ip_address(name)) {
+            words.insert(words.begin(), "reverse");
+        } else if (name != "interactive" && dns::parse_ascii_name(name, true)) {
+            words.insert(words.begin(), "query");
+        } else {
+            std::println(stderr, "参数错误: 未知命令或无效域名、IP，输入 help 查看用法。");
             return false;
         }
     }
@@ -152,6 +161,7 @@ int run_interactive() {
     Terminal terminal;
     LineEditor editor;
     std::println("DNSLab 交互模式，输入 help 查看帮助，exit 退出。");
+    show_server(settings);
     for (;;) {
         Terminal::reset_interrupt();
         const auto input = terminal.read(editor);
