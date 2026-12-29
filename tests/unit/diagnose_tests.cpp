@@ -142,6 +142,32 @@ TEST_CASE("诊断区分否定错误空答案截断和查询失败", "[diagnose][
     CHECK(has(app::analyze_diagnostic_entries(insufficient), "insufficient_responses"));
 }
 
+TEST_CASE("追踪对照忽略 TTL 和标志，按完整答案组关联终点", "[diagnose][trace]") {
+    auto cached = response();
+    cached.answers.front().ttl = 1;
+    auto tc = response();
+    tc.header.flags |= 0x0200;
+    auto failed = success(response());
+    failed.outcome = std::unexpected(app::QueryError{app::QueryErrorCode::Timeout});
+    app::DiagnosticResult diagnosis;
+    diagnosis.entries = {success(response()), success(cached), success(response(2)), success(tc), failed};
+    diagnosis.summary = app::analyze_diagnostic_entries(diagnosis.entries);
+    app::TraceResult trace;
+    trace.status = "answer";
+    trace.final_step = 0;
+    auto authority = response();
+    authority.header.flags = 0x8400;
+    auto result = std::get<app::QueryResult>(*success(authority).outcome);
+    trace.steps.push_back({question(), {}, {}, 0, {}, std::move(result), "answer"});
+    const auto comparison = app::compare_diagnostic_trace(diagnosis, std::move(trace), {});
+    CHECK(comparison.step_indices == std::vector<std::size_t>{0});
+    REQUIRE(comparison.groups.size() == 2);
+    CHECK(comparison.groups[0].code == "match");
+    CHECK(comparison.groups[0].result_indices == std::vector<std::size_t>{0, 1});
+    CHECK(comparison.groups[1].code == "answer_difference");
+    CHECK(comparison.groups[1].result_indices == std::vector<std::size_t>{2});
+}
+
 TEST_CASE("诊断报告保留规范目标失败以及从零开始的证据索引", "[diagnose][report]") {
     auto failed = success(response());
     failed.target.id = "failed";

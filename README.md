@@ -78,6 +78,16 @@ Release 附件不含配置文件和 [JSON Schema](schemas/)。将[示例配置](
 
 在源码仓库根目录可直接使用 `--profile examples/resolvers.json`。配置支持 `auto`、`udp`、`tcp`、`doh`、`dot`，详见[解析差异诊断](docs/cli.md#解析差异诊断)。
 
+### 诊断与追踪联动（v1.1.0 开发版）
+
+从当前源码构建后，`--version` 输出 `DNSLab 1.1.0`。可在诊断结束时追加一次委派追踪，逐组对照本机查询到的权威答案。**v1.0.0 发布附件不支持此选项。**
+
+```powershell
+.\dnslab diagnose example.com --profile examples/resolvers.json --trace -o combined.json
+```
+
+即使配置仅含 DoH/DoT，`--trace` 也会额外通过明文 UDP/TCP 向各级服务器发送查询名。追踪未完成时保留原诊断和追踪过程，详见[联动规则](docs/cli.md#诊断与追踪联动)。
+
 ### 常用选项
 
 | 选项 | 简写 | 用途 |
@@ -99,7 +109,7 @@ Release 附件不含配置文件和 [JSON Schema](schemas/)。将[示例配置](
 
 ## 4. 从源码构建
 
-需要 CMake 3.25+、Ninja、支持 `std::expected` 和 `std::print` 的 C++23 工具链、CLI11、Catch2 v3、libcurl、nlohmann_json 3.11+，测试还需 Python 3.10+ 和 jsonschema。libcurl 必须支持 TLS、HTTP/2 和 c-ares 异步 DNS。
+需要 CMake 3.25+、Ninja、支持 `std::expected` 和 `std::print` 的 C++23 工具链、CLI11、Catch2 v3、libcurl、nlohmann_json 3.11+，测试还需 Python 3.10+ 和 jsonschema 4.18+。libcurl 必须支持 TLS、HTTP/2 和 c-ares 异步 DNS。
 
 按[构建说明](docs/build.md)准备依赖并选择 `mingw-debug`、`msvc-debug` 或 `linux-debug` 预设。CTest 注册 9 个离线套件，不依赖公共 DNS。发布流程在 Windows MSVC 上构建并测试，Linux 只构建一次，再由 Ubuntu、Debian 和 Arch 测试同一份产物，详见 [CI 说明](docs/ci.md)。
 

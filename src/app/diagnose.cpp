@@ -155,6 +155,43 @@ DiagnosticSummary analyze_diagnostic_entries(std::span<const DiagnosticEntry> en
     return summary;
 }
 
+/// 从终点沿父步骤回溯，排除失败分支、NS 地址子查询及别名响应里附带的终点数据。
+DiagnosticTrace compare_diagnostic_trace(const DiagnosticResult& diagnosis, TraceResult path,
+                                         std::chrono::system_clock::time_point started_at) {
+    DiagnosticTrace evidence{std::move(path), started_at, {}, {}};
+    const auto& trace = evidence.path;
+    dns::DnsMessage expected;
+    if (trace.final_step) {
+        expected.header = trace.steps[*trace.final_step].outcome->response.header;
+        for (auto index = trace.final_step; index; index = trace.steps[*index].parent) {
+            const auto& step = trace.steps[*index];
+            if (index != trace.final_step && step.decision != "cname") { continue; }
+            evidence.step_indices.push_back(*index);
+            const auto type = step.decision == "cname" ? 5 : step.question.type;
+            for (const auto& record : step.outcome->response.answers) {
+                if (record.type == type && record.rr_class == step.question.qclass &&
+                    dns::names_equal_case_insensitive(record.owner, step.question.name)) {
+                    expected.answers.push_back(record);
+                }
+            }
+        }
+        std::ranges::reverse(evidence.step_indices);
+    }
+    for (const auto& group : diagnosis.summary.groups) {
+        std::string code = "trace_incomplete";
+        if (trace.final_step) {
+            const auto& response = *diagnostic_response(diagnosis.entries[group.result_indices.front()]);
+            const auto diff = compare_responses(response, expected);
+            if (diff.rcode) { code = "rcode_difference"; }
+            else if (diff.answers) { code = "answer_difference"; }
+            else if (trace.status == "nodata") { code = "no_terminal_answer"; }
+            else { code = "match"; }
+        }
+        evidence.groups.push_back({std::move(code), group.result_indices});
+    }
+    return evidence;
+}
+
 /// 全量校验后串行执行混合目标查询，再以纯内存逻辑归纳证据。
 std::expected<DiagnosticResult, std::string>
 diagnose(const dns::DnsQuestion& question, const nlohmann::json& profile,

@@ -382,6 +382,18 @@ Json make_diagnostic_document(const Context& context, const app::DiagnosticResul
     }
     document["diagnosis"] = {{"valid_responses", diagnosis.summary.valid_responses},
         {"groups", std::move(groups)}, {"findings", std::move(findings)}};
+    if (diagnosis.trace) {
+        const auto& evidence = *diagnosis.trace;
+        auto trace_context = context;
+        trace_context.started_at = evidence.started_at;
+        document["schema_version"] = 2;
+        document["trace_report"] = make_trace_document(trace_context, evidence.path);
+        auto comparisons = Json::array();
+        for (const auto& group : evidence.groups) {
+            comparisons.push_back({{"code", group.code}, {"result_indices", group.result_indices}});
+        }
+        document["trace_comparison"] = {{"step_indices", evidence.step_indices}, {"groups", std::move(comparisons)}};
+    }
     return document;
 }
 

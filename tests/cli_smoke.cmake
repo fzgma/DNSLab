@@ -64,7 +64,7 @@ endif()
 run_cli("交互拒绝多余参数" 2 interactive extra)
 
 run_cli("诊断帮助" 0 diagnose --help)
-foreach(detail --profile resolvers.json targets transport ca_file)
+foreach(detail --profile resolvers.json targets transport ca_file --trace --root --max-queries --total-timeout-ms --max-depth --authority-port --verbose)
     if(NOT cli_output MATCHES "${detail}")
         message(FATAL_ERROR "诊断帮助缺少配置或示例说明 ${detail}: ${cli_output}")
     endif()

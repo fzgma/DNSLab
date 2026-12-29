@@ -1,9 +1,12 @@
 #include "cli/diagnose.hpp"
 
 #include "cli/output.hpp"
+#include "cli/trace.hpp"
+#include "net/cancellation.hpp"
 #include "report/file_writer.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <print>
@@ -39,11 +42,31 @@ std::string_view finding_text(std::string_view code) {
     return "完整响应不足两个，无法比较";
 }
 
+/// 只陈述本次查询的可观察差异，避免把空响应当成权威否定证据。
+void print_trace_comparison(const app::DiagnosticResult& diagnosis) {
+    const auto& evidence = *diagnosis.trace;
+    std::print("权威对照（本机追踪，未验证 DNSSEC）");
+    for (const auto step : evidence.step_indices) { std::print(" [步骤 {}]", step + 1); }
+    std::println(":");
+    if (evidence.groups.empty()) { std::println("  没有可对照的完整答案组。"); }
+    for (std::size_t index = 0; index < evidence.groups.size(); ++index) {
+        const auto& group = evidence.groups[index];
+        std::print("  答案组 {}", index + 1);
+        for (const auto member : group.result_indices) { std::print(" [{}]", diagnosis.entries[member].target.id); }
+        if (group.code == "match") { std::println("：响应码与答案一致（忽略 TTL）"); }
+        else if (group.code == "no_terminal_answer") { std::println("：均无终点类型答案，不能据此确认递归响应为 NODATA"); }
+        else if (group.code == "trace_incomplete") { std::println("：追踪未完成，无法对照"); }
+        else { std::println("：{}", finding_text(group.code)); }
+    }
+    std::println("本机路径不代表递归服务器的实际路径；缓存、查询来源和 CDN 调度都可能影响结果。");
+}
+
 } // 匿名命名空间
 
 /// 严格读取配置，执行诊断，输出分组及完整证据并按需原子保存。
 int run_diagnosis(report::Context context, std::string_view profile_path,
-                  std::string_view output_path, bool overwrite) {
+                  std::string_view output_path, bool overwrite,
+                  const app::TraceOptions* trace_options, bool verbose) {
     nlohmann::json profile;
     try {
         if (profile_path.empty() || profile_path.find('\0') != std::string_view::npos) {
@@ -85,12 +108,12 @@ int run_diagnosis(report::Context context, std::string_view profile_path,
         return 2;
     }
     context.started_at = std::chrono::system_clock::now();
-    const auto result = app::diagnose(context.question, profile, context.timeout);
+    auto result = app::diagnose(context.question, profile, context.timeout);
     if (!result) {
         std::println(stderr, "参数错误: {}", result.error());
         return 2;
     }
-    const auto& diagnosis = *result;
+    auto& diagnosis = *result;
     std::println("解析差异诊断：{} 个目标，{} 个有效响应，{} 个完整答案组。",
         diagnosis.entries.size(), diagnosis.summary.valid_responses, diagnosis.summary.groups.size());
     for (std::size_t index = 0; index < diagnosis.summary.groups.size(); ++index) {
@@ -122,6 +145,20 @@ int run_diagnosis(report::Context context, std::string_view profile_path,
             exit_code = std::max(exit_code, failure_exit_code(entry.outcome.error()));
         }
     }
+    if (trace_options) {
+        net::check_cancellation();
+        std::println("\n正在从根开始追踪（明文 UDP/TCP）…");
+        std::fflush(stdout);
+        const auto started_at = std::chrono::system_clock::now();
+        auto path = app::trace(context.question, *trace_options);
+        if (!path) { std::println(stderr, "参数错误: {}", path.error()); return 2; }
+        diagnosis.elapsed += path->elapsed;
+        diagnosis.trace = app::compare_diagnostic_trace(diagnosis, std::move(*path), started_at);
+        net::check_cancellation();
+        exit_code = std::max(exit_code, print_trace(diagnosis.trace->path, context.question, verbose));
+        print_trace_comparison(diagnosis);
+    }
+    net::check_cancellation();
     if (!output_path.empty()) {
         try {
             const auto content = report::make_diagnostic_document(context, diagnosis).dump(2) + "\n";

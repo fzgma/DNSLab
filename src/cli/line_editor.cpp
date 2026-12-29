@@ -84,8 +84,8 @@ std::vector<std::string> options(std::string_view command) {
     if (command == "query" || command == "compare") {
         result.insert(result.end(), {"--server", "--transport", "--ca-file"});
         if (command == "query") { result.push_back("--dot"); }
-    } else if (command == "diagnose") { result.push_back("--profile"); }
-    else if (command == "trace") {
+    } else if (command == "diagnose" || command == "trace") {
+        if (command == "diagnose") { result.insert(result.end(), {"--profile", "--trace"}); }
         result.insert(result.end(), {"--root", "--total-timeout-ms", "--max-queries", "--max-depth", "--authority-port", "--verbose"});
     }
     return result;

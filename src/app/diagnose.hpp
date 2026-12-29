@@ -3,9 +3,11 @@
 #include "app/compare.hpp"
 #include "app/encrypted_query.hpp"
 #include "app/query_target.hpp"
+#include "app/trace.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -32,11 +34,23 @@ struct DiagnosticSummary {
     std::size_t valid_responses{};
 };
 
+struct DiagnosticTrace {
+    TraceResult path;
+    std::chrono::system_clock::time_point started_at;
+    std::vector<std::size_t> step_indices;
+    std::vector<DiagnosticFinding> groups;
+};
+
 struct DiagnosticResult {
     std::vector<DiagnosticEntry> entries;
     DiagnosticSummary summary;
     std::chrono::microseconds elapsed{};
+    std::optional<DiagnosticTrace> trace{};
 };
+
+/// 仅沿成功路径提取 CNAME 与终点答案，逐组对照完整递归响应。
+[[nodiscard]] DiagnosticTrace compare_diagnostic_trace(const DiagnosticResult& diagnosis,
+    TraceResult path, std::chrono::system_clock::time_point started_at);
 
 /// 校验严格的版本一配置和所有 CA 文件，不进行网络操作。
 [[nodiscard]] std::expected<std::vector<DiagnosticTarget>, std::string>

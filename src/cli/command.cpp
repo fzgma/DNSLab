@@ -23,6 +23,7 @@
 #include <exception>
 #include <expected>
 #include <format>
+#include <optional>
 #include <print>
 #include <span>
 #include <string>
@@ -311,9 +312,14 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
         "-o,--output", output_path, "保存诊断 JSON 报告，默认拒绝覆盖已有文件"))->type_name("路径");
     auto* diagnose_force = diagnose->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
         ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
+    bool with_trace = false;
+    auto* trace_flag = diagnose->add_flag("--trace", with_trace, "追加一次明文委派追踪，对照各答案组与本机权威查询结果")
+        ->disable_flag_override()->multi_option_policy(CLI::MultiOptionPolicy::Throw);
     diagnose->footer(R"(示例:
   dnslab diagnose example.com --profile resolvers.json
   dnslab diagnose example.com --profile resolvers.json -t AAAA -o diagnosis.json
+  dnslab diagnose example.com --profile resolvers.json --trace -o combined.json
+追踪选项须与 --trace 配合使用；追踪独立计时，--timeout-ms 也限制每跳事务。
 
 先创建 resolvers.json（至少两个目标）:
 {
@@ -337,22 +343,27 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     trace->group("命令");
     trace->set_help_flag("-h,--help", "显示帮助并退出");
     cli::TraceInputs trace_inputs;
-    trace->add_flag("-v,--verbose", trace_inputs.verbose, "显示每跳完整响应、尝试记录及地址来源");
     trace->footer("默认每跳一行并显示最终答案；使用 --verbose 展开过程，-o trace.json 保存完整证据。");
     single_value(trace->add_option("名称", name, "DNS 域名；根名称使用 '.'"))->type_name("域名")->required();
     single_value(trace->add_option("-t,--type", type_text, "追踪的记录类型"))->type_name("A|AAAA|MX|TXT")->default_str("A");
-    trace->add_option("--root", trace_inputs.roots, "起始根 IP 端点，可重复；默认使用内置根提示")
-        ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)->type_name("地址");
     single_value(trace->add_option("--timeout-ms", timeout_text, "每次 DNS 事务预算，UDP/TCP 共用"))
         ->type_name("100..30000")->default_str("1500");
-    single_value(trace->add_option("--total-timeout-ms", trace_inputs.total_timeout, "全程预算，含所有跳转和 NS 地址解析"))
-        ->type_name("100..30000")->default_str("15000");
-    single_value(trace->add_option("--max-queries", trace_inputs.max_queries, "全程 DNS 事务次数上限，回退属于同一事务"))
-        ->type_name("1..512")->default_str("128");
-    single_value(trace->add_option("--max-depth", trace_inputs.max_depth, "委派、别名及地址依赖的深度上限"))
-        ->type_name("1..64")->default_str("32");
-    single_value(trace->add_option("--authority-port", trace_inputs.authority_port, "发现的权威服务器端口，可用于本地实验"))
-        ->type_name("1..65535")->default_str("53");
+    for (auto* owner : {trace, diagnose}) {
+        auto* verbose = owner->add_flag("-v,--verbose", trace_inputs.verbose, "显示每跳完整响应、尝试记录及地址来源");
+        auto* roots = owner->add_option("--root", trace_inputs.roots, "起始根 IP 端点，可重复；默认使用内置根提示")
+            ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)->type_name("地址");
+        auto* total = single_value(owner->add_option("--total-timeout-ms", trace_inputs.total_timeout, "追踪全程预算，含所有跳转和 NS 地址解析"))
+            ->type_name("100..30000")->default_str("15000");
+        auto* count = single_value(owner->add_option("--max-queries", trace_inputs.max_queries, "追踪 DNS 事务次数上限，回退属于同一事务"))
+            ->type_name("1..512")->default_str("128");
+        auto* depth = single_value(owner->add_option("--max-depth", trace_inputs.max_depth, "委派、别名及地址依赖的深度上限"))
+            ->type_name("1..64")->default_str("32");
+        auto* port = single_value(owner->add_option("--authority-port", trace_inputs.authority_port, "发现的权威服务器端口，可用于本地实验"))
+            ->type_name("1..65535")->default_str("53");
+        if (owner == diagnose) {
+            for (auto* option : {verbose, roots, total, count, depth, port}) { option->needs(trace_flag); }
+        }
+    }
     auto* trace_output = single_value(trace->add_option("-o,--output", output_path, "保存完整追踪 JSON 报告"))->type_name("路径");
     auto* trace_force = trace->add_flag("-f,--force", overwrite, "配合 --output 允许替换已有报告")
         ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
@@ -426,13 +437,20 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     report::Context report_context{std::string{version}, compare->parsed() ? "compare" : "query",
         question, transport_text, *budget, ca_file};
 
-    if (trace->parsed()) {
-        return cli::run_trace(std::move(report_context), trace_inputs, output_path, overwrite);
+    std::optional<app::TraceOptions> trace_options;
+    if (trace->parsed() || with_trace) {
+        auto parsed = cli::parse_trace_options(trace_inputs, *budget);
+        if (!parsed) { return argument_error(parsed.error()); }
+        if (trace->parsed()) {
+            return cli::run_trace(std::move(report_context), *parsed, trace_inputs.verbose, output_path, overwrite);
+        }
+        trace_options = std::move(*parsed);
     }
 
     if (diagnose->parsed()) {
         report_context.command = "diagnose";
-        return cli::run_diagnosis(std::move(report_context), profile_path, output_path, overwrite);
+        return cli::run_diagnosis(std::move(report_context), profile_path, output_path, overwrite,
+                                  trace_options ? &*trace_options : nullptr, trace_inputs.verbose);
     }
 
     if (compare->parsed()) {

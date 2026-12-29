@@ -294,6 +294,21 @@ def interactive_terminal_keys_and_cancellation():
                 raise AssertionError("取消比较后仍查询了后续目标")
             except socket.timeout:
                 pass
+            output = Path(directory) / "联动.json"
+            unused.settimeout(2)
+            terminal.send(f'diagnose example.com --profile "{profile}" --trace --root {endpoint(silent)} '
+                          f'--timeout-ms 10000 -o "{output}"\r')
+            for server in (silent, unused):
+                query, peer = server.recvfrom(65535)
+                check_request(query)
+                server.sendto(answer_response(query, "A"), peer)
+            query, _ = silent.recvfrom(65535)
+            require(query[2:4] == b"\0\0", "追加追踪未关闭递归")
+            start = len(terminal.output)
+            terminal.send("\x03")
+            terminal.expect("已取消，返回会话。", start, timeout=2)
+            terminal.expect("dns>", start)
+            require(not output.exists(), "追踪取消后仍发布了联动报告")
         with bind_socket(socket.SOCK_STREAM) as listener:
             listener.listen(1)
             terminal.send(f"query example.com -s {endpoint(listener)} -T tcp --timeout-ms 10000\r")

@@ -4,7 +4,7 @@
 
 ## 环境与依赖
 
-要求 CMake 3.25+、Ninja、支持 `std::expected`（含 `transform` / `transform_error`）和 `std::print` 的 C++23 工具链、CLI11、Catch2 3、libcurl、nlohmann_json 3.11+、Python 3.10+ 及测试包 jsonschema。libcurl 必须支持 TLS、HTTP/2 和 c-ares，配置阶段检查 C++23 编译及链接能力。
+要求 CMake 3.25+、Ninja、支持 `std::expected`（含 `transform` / `transform_error`）和 `std::print` 的 C++23 工具链、CLI11、Catch2 3、libcurl、nlohmann_json 3.11+、Python 3.10+ 及测试包 jsonschema 4.18+（含依赖 referencing，用于离线解析联动报告的 Schema 引用）。libcurl 必须支持 TLS、HTTP/2 和 c-ares，配置阶段检查 C++23 编译及链接能力。
 
 | 预设 | 环境 | 依赖 |
 | --- | --- | --- |

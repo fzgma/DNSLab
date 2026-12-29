@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dnslab:diagnosis:2",
+  "title": "DNSLab 诊断与委派追踪联动报告",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool_version", "command", "started_at", "duration_ms", "query", "options", "results", "targets", "diagnosis", "trace_report", "trace_comparison"],
+  "allOf": [{"$ref": "urn:dnslab:diagnosis:1#/allOf/0"}],
+  "properties": {
+    "schema_version": {"const": 2},
+    "tool_version": {"$ref": "urn:dnslab:diagnosis:1#/properties/tool_version"},
+    "command": {"const": "diagnose"},
+    "started_at": {"$ref": "urn:dnslab:diagnosis:1#/properties/started_at"},
+    "duration_ms": {"$ref": "urn:dnslab:diagnosis:1#/properties/duration_ms"},
+    "query": {"$ref": "urn:dnslab:diagnosis:1#/properties/query"},
+    "options": {"$ref": "urn:dnslab:diagnosis:1#/properties/options"},
+    "results": {"$ref": "urn:dnslab:diagnosis:1#/properties/results"},
+    "targets": {"$ref": "urn:dnslab:diagnosis:1#/properties/targets"},
+    "diagnosis": {"$ref": "urn:dnslab:diagnosis:1#/properties/diagnosis"},
+    "trace_report": {"$ref": "urn:dnslab:trace:1"},
+    "trace_comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step_indices", "groups"],
+      "properties": {
+        "step_indices": {
+          "type": "array", "uniqueItems": true, "maxItems": 65,
+          "items": {"type": "integer", "minimum": 0, "maximum": 511}
+        },
+        "groups": {
+          "type": "array", "maxItems": 32,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["code", "result_indices"],
+            "properties": {
+              "code": {"enum": ["match", "rcode_difference", "answer_difference", "no_terminal_answer", "trace_incomplete"]},
+              "result_indices": {
+                "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true,
+                "items": {"type": "integer", "minimum": 0, "maximum": 31}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

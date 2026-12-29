@@ -76,7 +76,9 @@ Windows Schannel 的同步证书检索可能晚于查询预算返回，返回后
 
 诊断按 RCODE 和答案多重集合分组，复用 `compare_responses` 的名称、重复记录和 TTL 语义；不根据首个响应或多数票判定正确答案。完整成功响应逐对比较，差异发现保留原结果索引；截断响应和失败不参与完整答案比较。
 
-`src/cli/diagnose.*` 负责有大小与嵌套限制的配置读取、重复 JSON 字段检查、中文摘要、完整证据和退出码。`report::make_diagnostic_document` 复用原查询序列化，并增加规范目标、分组和发现，使用独立自包含 Schema，不改变原有报告契约。
+`src/cli/diagnose.*` 负责有大小与嵌套限制的配置读取、重复 JSON 字段检查、中文摘要、完整证据和退出码。`report::make_diagnostic_document` 复用原查询序列化，并增加规范目标、分组和发现。不追加追踪时保持版本一报告契约。
+
+`diagnose --trace` 与独立追踪共用选项预检、状态机及路径展示。诊断完成后追加一次追踪，`compare_diagnostic_trace` 从终点沿父步骤回溯，仅收集成功路径上的 CNAME 和终点问题的匹配答案；地址依赖和失败候选仅作路径证据。每个完整答案组取一个代表，按原分组语义与该路径对照。联动报告复用完整追踪文档，并分开记录诊断结果索引和路径证据索引。
 
 ## 委派链追踪
 
@@ -88,7 +90,7 @@ Windows Schannel 的同步证书检索可能晚于查询预算返回，返回后
 
 ## 文件保存
 
-query 及仅普通 DNS 的 compare 保留报告版本一；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。diagnose/trace 继续使用各自独立的版本一 Schema。MX/TXT 在终端结构化显示，所有既有报告均保留它们的原始 RDATA，Schema 只扩展用户查询类型枚举，报告版本和记录表示不变。
+query 及仅普通 DNS 的 compare 保留报告版本一；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。独立 diagnose/trace 继续使用各自的版本一 Schema；联动报告使用 diagnosis-v2，通过 `$id` 引用两份版本一契约。MX/TXT 在终端结构化显示，所有既有报告均保留它们的原始 RDATA，Schema 只扩展用户查询类型枚举，报告版本和记录表示不变。
 
 命令入口记录查询条件和 UTC 开始时间，报告模块复用查询结果及尝试模型生成 JSON，覆盖普通、加密及比较结果。nlohmann_json 负责序列化和转义。[Schema](../schemas/) 随本地构建产物提供，GitHub Release 的两个主程序附件不包含 Schema。
 

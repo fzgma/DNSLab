@@ -192,9 +192,39 @@ ID 为 1–64 字节 ASCII 字母、数字、点、下划线或连字符。`tran
 
 终端先显示分组和发现，再按目标展示全部查询结果及尝试过程。终端证据序号从 1 开始，JSON 的 `result_indices` 从 0 开始。分组和发现不代表答案正确性，不根据差异自动判断污染、缓存陈旧或配置错误。
 
-诊断报告使用独立 [diagnosis-v1.schema.json](../schemas/diagnosis-v1.schema.json)，结构版本为 `1`，不改变原有 query/compare Schema。除原查询报告字段外，增加与 `results` 顺序对应的 `targets`（规范目标配置）和 `diagnosis`（有效响应数量、答案分组和发现）。每条发现的稳定 `code` 与 `result_indices` 指向原始结果，原始结果保留完整响应、错误和全部尝试。`valid_responses` 包括有效截断响应，分组排除它们。
+未追加追踪时，诊断报告使用独立 [diagnosis-v1.schema.json](../schemas/diagnosis-v1.schema.json)，结构版本为 `1`，不改变原有 query/compare Schema。除原查询报告字段外，增加与 `results` 顺序对应的 `targets`（规范目标配置）和 `diagnosis`（有效响应数量、答案分组和发现）。每条发现的稳定 `code` 与 `result_indices` 指向原始结果，原始结果保留完整响应、错误和全部尝试。`valid_responses` 包括有效截断响应，分组排除它们。
 
 所有目标取得有效响应返回 `0`（包括 DNS 错误响应、答案差异及显式 UDP 截断），任一查询失败返回 `1`，配置或参数错误返回 `2`，内部错误或报告生成/保存失败优先返回 `3`。覆盖保护和原子保存与原报告一致。
+
+### 诊断与追踪联动
+
+v1.1.0 开发版支持 `diagnose --trace`（v1.0.0 发布附件不含此选项）。单次与交互模式用法相同：
+
+```powershell
+.\dnslab diagnose example.com --profile examples/resolvers.json --trace -o combined.json
+.\dnslab diagnose example.com --profile examples/resolvers.json --trace --total-timeout-ms 5000 -v
+```
+
+所有目标、配置和追踪选项先一起预检。先按原规则查询全部目标，再对同一名称和类型独立执行一次[委派链追踪](#委派链追踪)，不会为每个目标重复追踪。即使目标全部使用 DoH/DoT，追踪也会用明文 UDP/TCP 向各级服务器发送完整查询名。不加 `--trace` 不发起这类请求。
+
+- `--timeout-ms` 分别限制每个诊断目标和每次追踪事务。`--total-timeout-ms` 仅限制追踪阶段，不包含先前的诊断时间。
+- `--root`、`--authority-port`、`--max-queries`、`--max-depth`、`--total-timeout-ms`、`-v/--verbose` 在诊断中必须与 `--trace` 同用，范围及默认值同独立追踪。
+- 只对照完整答案组。追踪沿终点的父步骤提取成功路径的 CNAME 及终点对应类型的答案，不混入 NS 地址子问题、失败分支或 CNAME 响应附带的终点地址。按响应码、答案内容依次比较，忽略 TTL、标志、记录顺序及域名 ASCII 大小写，保留重复次数。
+- 本机路径不能还原递归服务器的实际路径。缓存、查询来源和 CDN 调度可能导致差异；不据此判定污染、缓存过期或哪一方正确。
+
+联动保存 [diagnosis-v2](../schemas/diagnosis-v2.schema.json) 报告。原目标和分组字段不变，顶层 `duration_ms` 为两阶段耗时之和；`trace_report` 内嵌完整的版本一追踪报告。离线校验时按 `$id` 注册 [diagnosis-v1](../schemas/diagnosis-v1.schema.json) 和 [trace-v1](../schemas/trace-v1.schema.json) 两个引用。
+
+`trace_comparison.step_indices` 指向 `trace_report.trace.steps` 的 CNAME 和终点证据；`trace_comparison.groups` 按原答案组顺序列出 `result_indices`（指向顶层 `results`）和 `code`。JSON 索引从 0 开始，终端序号从 1 开始。
+
+| `code` | 含义 |
+| --- | --- |
+| `match` | 响应码与答案一致，包括相同的 NXDOMAIN |
+| `rcode_difference` | 响应码不同 |
+| `answer_difference` | 响应码相同但答案不同 |
+| `no_terminal_answer` | 追踪取得 NODATA，递归响应也无终点类型答案；不能仅凭空答案确认递归侧 NODATA |
+| `trace_incomplete` | 未取得权威终点，`step_indices` 为空，保留所有已尝试步骤 |
+
+差异本身不改变退出码。任一目标查询失败或追踪未完成返回 `1`，仍可保存联动报告；参数错误返回 `2`，内部错误或报告失败优先返回 `3`。交互中 Ctrl+C 取消整条命令，不发布部分报告。
 
 ## 委派链追踪
 
@@ -228,7 +258,7 @@ ID 为 1–64 字节 ASCII 字母、数字、点、下划线或连字符。`tran
 
 取得权威答案、NXDOMAIN 或 NODATA 返回 `0`，即使之前有失败候选；未完成、循环或达到限制返回 `1`，参数错误返回 `2`，内部错误或报告失败优先返回 `3`。中间失败不会被删除。
 
-追踪记录本机直接查询权威体系的一条路径，权威身份依据查询路径和服务器的 AA 声明，尚未进行 DNSSEC 验证；它不能还原其他递归服务器的缓存或实际路径。受本机到权威服务器的 UDP/TCP 53 可达性影响，递归查询能成功不保证 trace 可完成。诊断与追踪联动属于后续阶段。
+追踪记录本机直接查询权威体系的一条路径，权威身份依据查询路径和服务器的 AA 声明，尚未进行 DNSSEC 验证；它不能还原其他递归服务器的缓存或实际路径。受本机到权威服务器的 UDP/TCP 53 可达性影响，递归查询能成功不保证 trace 可完成。开发版可通过[诊断与追踪联动](#诊断与追踪联动)将两阶段证据保存在同一报告中。
 
 ## 功能边界
 

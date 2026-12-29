@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DNSLab VERSION 1.0.0 LANGUAGES CXX)
+project(DNSLab VERSION 1.1.0 LANGUAGES CXX)
 
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -159,7 +159,7 @@ target_link_libraries(dnslab PRIVATE dnslab_core CLI11::CLI11)
 # 随可执行文件交付与本次构建一致的报告结构说明，兼容单配置和多配置生成器。
 file(GENERATE OUTPUT "$<TARGET_FILE_DIR:dnslab>/report-v1.schema.json"
     INPUT "${CMAKE_CURRENT_SOURCE_DIR}/schemas/report-v1.schema.json")
-foreach(schema report-v2.schema.json diagnosis-v1.schema.json diagnostic-profile-v1.schema.json trace-v1.schema.json)
+foreach(schema report-v2.schema.json diagnosis-v1.schema.json diagnosis-v2.schema.json diagnostic-profile-v1.schema.json trace-v1.schema.json)
     file(GENERATE OUTPUT "$<TARGET_FILE_DIR:dnslab>/${schema}"
         INPUT "${CMAKE_CURRENT_SOURCE_DIR}/schemas/${schema}")
 endforeach()

@@ -68,6 +68,12 @@ TEST_CASE("交互补全按命令上下文和文件路径定位", "[interactive]"
         CHECK(editor.complete() == std::vector<std::string>{"--profile"});
         CHECK(editor.line() == "diagnose example.com --profile ");
     }
+    SECTION("诊断追加追踪及其限制") {
+        editor.insert("diagnose example.com --tra");
+        CHECK(editor.complete() == std::vector<std::string>{"--trace"});
+        editor.insert("--roo");
+        CHECK(editor.complete() == std::vector<std::string>{"--root"});
+    }
     SECTION("补全不破坏游标后参数") {
         editor.insert("trace example.com --verb -t AAAA");
         for (int index = 0; index < 8; ++index) { editor.left(); }

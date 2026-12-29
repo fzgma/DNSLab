@@ -125,38 +125,38 @@ void print_compact_trace(const app::TraceResult& result, const dns::DnsQuestion&
 
 } // 匿名命名空间
 
-/// 将用户限制完整预检后交给非递归状态机，显示每跳及全部事务证据。
-int run_trace(report::Context context, const TraceInputs& inputs,
-              std::string_view output_path, bool overwrite) {
+/// 统一解析独立追踪和诊断附加追踪的选项。
+std::expected<app::TraceOptions, std::string>
+parse_trace_options(const TraceInputs& inputs, std::chrono::milliseconds timeout) {
     const auto total = net::parse_timeout_ms(inputs.total_timeout);
     const auto count = number(inputs.max_queries, 512);
     const auto depth = number(inputs.max_depth, 64);
     const auto port = number(inputs.authority_port, 65535);
     if (!total || !count || !depth || !port) {
-        std::println(stderr, "参数错误: --total-timeout-ms 为 100–30000，--max-queries 为 1–512，--max-depth 为 1–64，--authority-port 为 1–65535。");
-        return 2;
+        return std::unexpected("--total-timeout-ms 为 100–30000，--max-queries 为 1–512，--max-depth 为 1–64，--authority-port 为 1–65535。");
     }
-    app::TraceOptions options{{}, context.timeout, *total, *count, *depth, static_cast<std::uint16_t>(*port)};
+    if (inputs.roots.size() > 26) { return std::unexpected("--root 最多可指定 26 个根端点。"); }
+    app::TraceOptions options{{}, timeout, *total, *count, *depth, static_cast<std::uint16_t>(*port)};
     if (!inputs.roots.empty()) {
         std::vector<std::string_view> roots;
         for (const auto& root : inputs.roots) { roots.push_back(root); }
         auto parsed = net::parse_unique_endpoints(roots);
         if (!parsed) {
-            std::println(stderr, "参数错误: 第 {} 个 --root IP 端点无效或重复。", parsed.error().input_index + 1);
-            return 2;
+            return std::unexpected(std::format("第 {} 个 --root IP 端点无效或重复。", parsed.error().input_index + 1));
         }
         options.roots = std::move(*parsed);
     }
-    context.command = "trace";
-    context.started_at = std::chrono::system_clock::now();
-    const auto result = app::trace(context.question, options);
-    if (!result) { std::println(stderr, "参数错误: {}", result.error()); return 2; }
-    std::println("追踪 {} {}：{}（{} 次查询，{:.1f} ms）", dns::format_name(context.question.name),
-        dns::query_type_name(context.question.type), description(result->status), result->steps.size(),
-        std::chrono::duration<double, std::milli>(result->elapsed).count());
-    if (inputs.verbose) {
-        for (std::size_t index = 0; index < result->steps.size(); ++index) {
-            const auto& step = result->steps[index];
+    return options;
+}
+
+/// 单独追踪和联动诊断使用相同的展示及终点判定。
+int print_trace(const app::TraceResult& result, const dns::DnsQuestion& question, bool verbose) {
+    std::println("追踪 {} {}：{}（{} 次查询，{:.1f} ms）", dns::format_name(question.name),
+        dns::query_type_name(question.type), description(result.status), result.steps.size(),
+        std::chrono::duration<double, std::milli>(result.elapsed).count());
+    if (verbose) {
+        for (std::size_t index = 0; index < result.steps.size(); ++index) {
+            const auto& step = result.steps[index];
             std::println("\n步骤 {}: 区域 {} → {}，NS {}，地址来源 {}，深度 {}，{}",
                 index + 1, dns::format_name(step.zone), net::format_endpoint(step.server.endpoint),
                 dns::format_name(step.server.nameserver), source_description(step.server.source), step.depth, description(step.decision));
@@ -165,18 +165,28 @@ int run_trace(report::Context context, const TraceInputs& inputs,
             if (step.outcome) { print_result(stdout, *step.outcome); }
             else { print_error(stdout, stderr, net::format_endpoint(step.server.endpoint), "auto", step.question, step.outcome.error()); }
         }
-        for (const auto& event : result->events) {
+        for (const auto& event : result.events) {
             std::print("过程: {} {}", description(event.code), dns::format_name(event.name));
             if (event.step) { std::print(" [步骤 {}]", *event.step + 1); }
             std::println("");
         }
         std::println("本次路径由本机直接查询获得；权威声明由服务器提供，尚未进行 DNSSEC 验证。");
     } else {
-        print_compact_trace(*result, context.question);
+        print_compact_trace(result, question);
     }
-    const int exit_code = result->status == "internal_error" ? 3 :
-        (result->status == "answer" || result->status == "nxdomain" || result->status == "nodata") ? 0 : 1;
-    if (exit_code != 0 && !inputs.verbose) { std::println(stderr, "追踪未完成: {}。", description(result->status)); }
+    const int exit_code = result.status == "internal_error" ? 3 : result.final_step ? 0 : 1;
+    if (exit_code != 0 && !verbose) { std::println(stderr, "追踪未完成: {}。", description(result.status)); }
+    return exit_code;
+}
+
+/// 执行独立追踪并按需保存版本一报告。
+int run_trace(report::Context context, const app::TraceOptions& options, bool verbose,
+              std::string_view output_path, bool overwrite) {
+    context.command = "trace";
+    context.started_at = std::chrono::system_clock::now();
+    const auto result = app::trace(context.question, options);
+    if (!result) { std::println(stderr, "参数错误: {}", result.error()); return 2; }
+    const int exit_code = print_trace(*result, context.question, verbose);
     if (!output_path.empty()) {
         try {
             const auto content = report::make_trace_document(context, *result).dump(2) + "\n";
