@@ -103,7 +103,8 @@ Windows 使用 MSVC 静态 Release，Linux 构建一次后在三个发行版测�
 
 [v1.0.0 发布验收](now.md)已确认正式版交付及各平台 Release 测试。以下是尚无完整验证记录的补充检查，不影响已发布状态。
 
-- [ ] 推送后确认 CI 能在 MSVC `x64-windows-static` 和 manylinux 环境通过 vcpkg 构建 libidn2、libunistring，并被 CMake 找到。v1.2.0 的 libidn2 接入目前只在 MinGW UCRT64 和 WSL 手工编译中验证过。
+- [ ] 在 manylinux 补齐 `autoconf-archive` 后复验 libidn2 构建、链接和三个发行版的测试。
+- [ ] 比较 Windows CI 首次和重复运行的配置耗时，确认 `x64-windows-static-release` 不构建 Debug 依赖，重复运行时 vcpkg 从二进制缓存恢复依赖，全部测试仍通过。
 - [ ] 在干净的 MSYS2 UCRT64 环境按本文从头准备依赖，运行 `mingw-debug` 配置、构建和测试，确认静态 c-ares 链接是否仍需手动补 `-liphlpapi`。
 - [ ] 分别在 MSVC 和 Linux 原生开发环境运行 `msvc-debug`、`linux-debug` 的配置、构建和测试，验证依赖发现。CI 的 Release 构建未使用这两个预设。
 - [ ] 在 Windows 和 Linux 发布程序上复验 DoH：服务端确认 ALPN 为 `h2`，收到 POST 且客户端正确解析响应。现有自动化服务只提供 HTTP/1.1，不能以普通 DoH 成功代替 HTTP/2 验证。

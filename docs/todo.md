@@ -18,7 +18,7 @@ v1.1.0 开发版已实现 [diagnose --trace](cli.md#诊断与追踪联动)，可
 
 v1.2.0 开发版已实现 [mail](cli.md#邮件体检) 和[国际化域名输入](cli.md#国际化域名)。体检只列出 DNS 中可观察的配置和规范问题，不连接 SMTP，不判断邮件能否送达。
 
-- [ ] 通过 CI 验证 libidn2 在 MSVC 静态和 manylinux 环境的构建与链接，见[构建待办](build.md#待办)。
+- [ ] 复验 manylinux 构建和 Windows 依赖缓存，见[构建待办](build.md#待办)。
 
 ## 发布与环境验收
 

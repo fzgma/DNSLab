@@ -2,7 +2,7 @@
 
 更新于 2026-12-31。
 
-当前源码版本为 **v1.2.0**，尚未发布，也没有经过 CI。新增[邮件体检 `mail`](cli.md#邮件体检)和[国际化域名输入](cli.md#国际化域名)，并引入 libidn2。本地验证记录和未验证项见[功能与后续工作](#功能与后续工作)。
+当前源码版本为 **v1.2.0**，尚未发布。首次 CI 的 Windows 任务通过，Linux 构建失败。新增[邮件体检 `mail`](cli.md#邮件体检)和[国际化域名输入](cli.md#国际化域名)，并引入 libidn2。本地验证记录和未验证项见[功能与后续工作](#功能与后续工作)。
 
 最新正式版 [DNSLab v1.1.1](https://github.com/fzgma/DNSLab/releases/tag/v1.1.1) 发布于 2026-12-29T16:18:02Z，包含 `diagnose --trace`、[IPv4/IPv6 反向解析和系统 DNS 默认值](cli.md#反向解析与系统-dns)。标签 `v1.1.1` 和[发布工作流](https://github.com/fzgma/DNSLab/actions/runs/52560424748)均指向 `123b4fa7d3ad3060268da03fb8c7909f57c5b147`，工作流的 7 个任务全部成功；Release 为正式版，非草稿、非预发布，仅两个主程序附件。
 
@@ -48,10 +48,11 @@ v1.1.1 开发版在 Windows UCRT64 上通过全部 9 个离线套件；在 WSL2 
 
 v1.2.0 开发版在 Windows UCRT64（MinGW Debug，静态链接 libidn2 2.3.8）上通过全部 10 个离线套件。单元测试共 83 个用例、4221 条断言；新增的 `cli_mail` 套件 7 个用例，体检报告通过 `mail-v1` Schema 校验。在 WSL2 Ubuntu 26.04 上用 GCC 15.2.0 手工编译，动态链接系统的 libcurl 和 libidn2，通过 61 个非加密 CLI 用例。公网实测中，经 `223.5.5.5` 查询了中文域名并体检 `gmail.com`、`qq.com`，经 DoH `dns.alidns.com` 体检 `github.com`。
 
-v1.2.0 尚未验证的部分：
+v1.2.0 [首次 CI](https://github.com/fzgma/DNSLab/actions/runs/52924153328)（`a32866f`）：
 
-- CI 没有运行。vcpkg 在 MSVC `x64-windows-static` 和 manylinux 环境构建 libidn2、libunistring，以及 CMake 在这两个环境的库查找，都没有记录。
-- WSL 上没有运行 Catch2 单元测试和加密用例，`scripts/test-windows-portable.ps1` 没有运行。
+- Windows MSVC 静态构建、独立运行和全部 10 个测试套件通过。配置耗时 33 分 19 秒，其中 libiconv、libunistring、libidn2 同时构建 Debug 和 Release，合计约 28 分钟。项目编译耗时 3 分 2 秒。
+- manylinux 已构建 libunistring，但 `aclocal` 报告缺少 `autoconf-archive`，导致 libidn2 配置失败，三个发行版的测试均跳过。
+- Windows 仅构建 Release 依赖后的耗时和缓存复用、Linux 补齐宏包后的构建与测试待复验。WSL 未运行 Catch2 单元测试和加密用例。
 
 同一台机器上，MinGW Release 主程序经 `strip --strip-unneeded` 后由 4306465 字节（v1.1.1 源码）增至 5944896 字节，增加 1638431 字节，来自 libidn2、libunistring 和邮件体检代码。这不代表 MSVC 或 Linux 发布产物的体积变化。
 

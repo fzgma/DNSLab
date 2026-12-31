@@ -28,6 +28,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 按清单固定 vcpkg 版本
+        id: vcpkg
         run: |
           $manifest = Get-Content -LiteralPath vcpkg.json -Raw -Encoding utf8 | ConvertFrom-Json
           $baseline = $manifest.'builtin-baseline'
@@ -40,6 +41,19 @@ jobs:
           & "$vcpkgDirectory/bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "VCPKG_ROOT=$vcpkgDirectory" >> $env:GITHUB_ENV
+          $cache = Join-Path $env:RUNNER_TEMP 'dnslab-vcpkg-cache'
+          New-Item -ItemType Directory -Path $cache -Force | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
+          "cache=$cache" >> $env:GITHUB_OUTPUT
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+      - name: 复用 Windows 静态 Release 依赖
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.vcpkg.outputs.cache }}
+          key: vcpkg-x64-windows-static-release-${{ hashFiles('vcpkg.json') }}-${{ steps.vcpkg.outputs.image }}
+          restore-keys: |
+            vcpkg-x64-windows-static-release-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-x64-windows-static-release-
       - name: 使用默认 Visual Studio 工具链配置静态 Release
         run: |
           $dnslabPython = (Get-Command python -CommandType Application | Select-Object -First 1).Source
@@ -48,8 +62,8 @@ jobs:
           # 使用运行器当前默认的 Visual Studio，不固定生成器或工具集版本。
           cmake -S . -B build -A x64 `
             "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
-            -DVCPKG_HOST_TRIPLET=x64-windows-static `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-release `
+            -DVCPKG_HOST_TRIPLET=x64-windows-static-release `
             -DCMAKE_CONFIGURATION_TYPES=Release `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
             "-DPython3_EXECUTABLE=$dnslabPython" `

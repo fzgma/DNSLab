@@ -1,6 +1,6 @@
 # CI 流程
 
-入口为 [构建与测试工作流](../.github/workflows/build-test.yml)，由分支 push、非发布标签、pull request、手动或可复用调用触发；`v*` 标签由独立发布流程处理。
+入口为 [构建与测试工作流](../.github/workflows/build-test.yml)，由非 `v*` 标签推送、pull request、手动或可复用调用触发。普通分支推送不会自动运行，`v*` 标签由独立发布流程处理。
 
 ## 任务关系
 
@@ -22,15 +22,15 @@ flowchart TD
 
 ## Windows
 
-1. 从 `vcpkg.json` 读取 baseline，检出并引导对应 vcpkg。
-2. 准备 Python jsonschema，显式指定 vcpkg toolchain、`x64-windows-static` 和静态 Runtime，配置 Release。
+1. 从 `vcpkg.json` 读取 baseline，检出并引导对应 vcpkg。使用 GitHub Actions 缓存 vcpkg 二进制包，缓存键包含 triplet、清单哈希和运行器镜像版本。未精确命中时恢复同一 triplet 的旧缓存，由 vcpkg 按 ABI 哈希复用兼容的包，缺失的包从源码构建。
+2. 准备 Python jsonschema，目标和主机均使用 `x64-windows-static-release`，只构建 Release 依赖并静态链接运行库。不缓存项目构建目录或测试结果，本地 `msvc-debug` 预设不变。
 3. 编译程序及两个测试程序，链接后检查 PE 导入，拒绝第三方 DLL。
 4. 通过 `scripts/test-windows-portable.ps1` 将 EXE 和 Schema 单独复制到临时目录，以系统 PATH 验证启动，再执行 `smoke`、`unit`、`integration`。每类生成日志和 JUnit，一类测试失败后继续执行其余类别。
 5. 编译成功时上传程序，失败时上传配置、测试和依赖构建日志。
 
 ## Linux
 
-1. 构建 manylinux 镜像，准备 GCC 15、CMake、Ninja 和固定基线的 vcpkg。
+1. 构建 manylinux 镜像，准备 GCC 15、CMake、Ninja 和固定基线的 vcpkg。安装 `autoconf-archive`，为 libidn2 的 `autoreconf` 阶段提供宏。
 2. 使用自定义 triplet 和 GCC toolchain 编译 Release，静态链接 C++ 运行库。项目启用 `-Os`、链接时优化（LTO）和未引用代码、数据段回收（`--gc-sections`）。
 3. 仅对主程序执行 `strip --strip-unneeded`，记录处理前后的字节数，再检查 ELF 动态依赖、生成 SHA256 清单，打包主程序、两个测试程序、报告 Schema 和版本元数据。测试与发布使用同一份精简后的主程序。
 4. 三个发行版分别下载同一个包，解压并校验 SHA256。
