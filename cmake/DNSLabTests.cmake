@@ -15,7 +15,7 @@ function(dnslab_register_tests cli_target unit_target integration_target version
             -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tests/cli_smoke.cmake")
     set_tests_properties(dnslab_cli_smoke PROPERTIES TIMEOUT 30 LABELS smoke)
 
-    foreach(suite encrypted_query plain_query_cli compare_cli report_cli diagnose_cli trace_cli)
+    foreach(suite encrypted_query plain_query_cli compare_cli report_cli diagnose_cli trace_cli mail_cli)
         set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tests/integration/${suite}_tests.py")
         string(REGEX REPLACE "_cli$" "" suite_name "${suite}")
         add_test(NAME "cli_${suite_name}"

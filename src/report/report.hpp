@@ -3,6 +3,7 @@
 #include "app/compare.hpp"
 #include "app/encrypted_query.hpp"
 #include "app/diagnose.hpp"
+#include "app/mail.hpp"
 #include "app/trace.hpp"
 
 #include <nlohmann/json.hpp>
@@ -51,5 +52,9 @@ struct Context {
 
 /// 序列化完整追踪路径、分支与地址来源，使用独立版本一追踪报告。
 [[nodiscard]] nlohmann::json make_trace_document(const Context& context, const app::TraceResult& trace);
+
+/// 保存邮件体检的全部查询证据、各分区记录和以零起始下标关联查询的发现。
+[[nodiscard]] nlohmann::json make_mail_document(const Context& context, const app::MailRequest& request,
+    const app::MailResult& mail, std::string_view server);
 
 } // 命名空间 dnslab::report

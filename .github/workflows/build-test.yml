@@ -77,6 +77,7 @@ jobs:
             build/Release/diagnosis-v1.schema.json
             build/Release/diagnostic-profile-v1.schema.json
             build/Release/trace-v1.schema.json
+            build/Release/mail-v1.schema.json
           if-no-files-found: error
           retention-days: 14
       - name: 保存 Windows 失败日志

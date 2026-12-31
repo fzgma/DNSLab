@@ -433,6 +433,54 @@ Json make_trace_document(const Context& context, const app::TraceResult& trace) 
 Json make_result(const app::TargetSuccess& result) {
     return std::visit([](const auto& value) { return make_result(value); }, result);
 }
+
+/// 查询证据沿用通用条目，体检结论单独放在 mail 字段并用下标引用证据。
+Json make_mail_document(const Context& context, const app::MailRequest& request,
+                        const app::MailResult& mail, std::string_view server) {
+    const auto severity = [](app::MailSeverity value) -> std::string_view {
+        switch (value) {
+        case app::MailSeverity::Pass: return "pass";
+        case app::MailSeverity::Info: return "info";
+        case app::MailSeverity::Warning: return "warning";
+        case app::MailSeverity::Error: return "error";
+        }
+        return "unknown";
+    };
+    auto results = Json::array();
+    auto lookups = Json::array();
+    for (const auto& lookup : mail.lookups) {
+        results.push_back(lookup.outcome ? make_result(*lookup.outcome)
+                                         : make_failure(server, lookup.outcome.error()));
+        lookups.push_back({{"purpose", lookup.purpose}, {"query", question_json(lookup.question)}});
+    }
+    Json summary{{"pass", 0}, {"info", 0}, {"warning", 0}, {"error", 0}};
+    auto sections = Json::array();
+    for (const auto& section : mail.sections) {
+        auto findings = Json::array();
+        for (const auto& finding : section.findings) {
+            const std::string level{severity(finding.severity)};
+            summary[level] = summary[level].get<std::size_t>() + 1;
+            findings.push_back({{"severity", level}, {"code", finding.code},
+                {"message", finding.message}, {"lookups", finding.lookups}});
+        }
+        sections.push_back({{"id", section.id}, {"records", section.records}, {"findings", std::move(findings)}});
+    }
+    auto selectors = Json::array();
+    for (const auto& selector : request.selectors) {
+        // 选择器不是完整域名，报告中不带尾点。
+        auto text = dns::format_name(selector);
+        text.pop_back();
+        selectors.push_back(std::move(text));
+    }
+    auto document = make_document(context, mail.elapsed, std::move(results));
+    document["command"] = "mail";
+    document["options"]["server"] = server;
+    document["options"]["selectors"] = std::move(selectors);
+    document["options"]["guess_selectors"] = request.guess_selectors;
+    document["mail"] = {{"domain", dns::format_name(request.domain)}, {"lookups", std::move(lookups)},
+        {"sections", std::move(sections)}, {"summary", std::move(summary)}};
+    return document;
+}
 /// 混合比较完整保存每个目标的规范地址和结果。
 Json make_results(const app::TargetComparison& comparison) {
     auto results = Json::array();

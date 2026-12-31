@@ -2,6 +2,7 @@
 #include "cli/trace.hpp"
 
 #include "cli/output.hpp"
+#include "dns/idn.hpp"
 #include "dns/name_codec.hpp"
 #include "report/file_writer.hpp"
 
@@ -151,7 +152,7 @@ parse_trace_options(const TraceInputs& inputs, std::chrono::milliseconds timeout
 
 /// 单独追踪和联动诊断使用相同的展示及终点判定。
 int print_trace(const app::TraceResult& result, const dns::DnsQuestion& question, bool verbose) {
-    std::println("追踪 {} {}：{}（{} 次查询，{:.1f} ms）", dns::format_name(question.name),
+    std::println("追踪 {} {}：{}（{} 次查询，{:.1f} ms）", dns::format_display_name(question.name),
         dns::query_type_name(question.type), description(result.status), result.steps.size(),
         std::chrono::duration<double, std::milli>(result.elapsed).count());
     if (verbose) {

@@ -1,5 +1,6 @@
 #include "cli/output.hpp"
 
+#include "dns/idn.hpp"
 #include "dns/name_codec.hpp"
 #include "net/endpoint.hpp"
 
@@ -209,7 +210,7 @@ void print_failure(std::FILE* output, app::QueryErrorCode code,
 
 /// 展示查询名称、类别与记录类型。
 void print_question(std::FILE* output, const dns::DnsQuestion& question) {
-    std::println(output, "问题: {} {} {}", dns::format_name(question.name),
+    std::println(output, "问题: {} {} {}", dns::format_display_name(question.name),
                  class_name(question.qclass), type_name(question.type));
 }
 

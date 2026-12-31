@@ -118,7 +118,8 @@ def udp_query(path, *options, expected=0, reply=None, limit_write=False):
 def report_schema_sidecars():
     """集中核对交付 Schema，并校验随仓库提供的目标配置示例。"""
     names = ("report-v1.schema.json", "report-v2.schema.json", "diagnosis-v1.schema.json",
-             "diagnostic-profile-v1.schema.json", "trace-v1.schema.json")
+             "diagnostic-profile-v1.schema.json", "trace-v1.schema.json",
+             "mail-v1.schema.json")
     for name in names:
         schema = json.loads((SCHEMA.parent / name).read_text(encoding="utf-8"))
         bundled = EXECUTABLE.parent / name

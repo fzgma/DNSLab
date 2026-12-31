@@ -3,7 +3,7 @@
 #include "cli/line_editor.hpp"
 #include "cli/terminal.hpp"
 #include "net/cancellation.hpp"
-#include "dns/name_codec.hpp"
+#include "dns/idn.hpp"
 #include "dns/query_type.hpp"
 #include "net/deadline.hpp"
 #include "net/server_endpoint.hpp"
@@ -59,7 +59,7 @@ void print_help() {
   type A|AAAA|MX|TXT|PTR  设置默认记录类型
   timeout <毫秒>          设置超时，范围 100..30000
   show                    查看会话设置
-  query / reverse / compare / diagnose / trace  使用现有命令
+  query / reverse / compare / diagnose / trace / mail  使用现有命令
   help [命令]             查看帮助
   exit                    退出（EOF 同样退出）
 行内参数仅影响本次；server 仅用于 query 和 reverse，reverse 固定查询 PTR。
@@ -84,7 +84,7 @@ void show_settings(const QueryDefaults& settings) {
 
 /// 判断是否为可在交互中复用的业务命令，避免嵌套会话。
 bool business_command(std::string_view name) {
-    return name == "query" || name == "reverse" || name == "compare" || name == "diagnose" || name == "trace";
+    return name == "query" || name == "reverse" || name == "compare" || name == "diagnose" || name == "trace" || name == "mail";
 }
 
 /// 执行一行并维护会话设置；返回 true 表示用户显式退出。
@@ -99,7 +99,7 @@ bool execute_line(std::vector<std::string> words, QueryDefaults& settings) {
             run_command(std::vector<std::string>{words[1], "--help"});
             return false;
         }
-        std::println(stderr, "参数错误: 使用 help 或 help query|reverse|compare|diagnose|trace。");
+        std::println(stderr, "参数错误: 使用 help 或 help query|reverse|compare|diagnose|trace|mail。");
         return false;
     }
     if (name == "server" || name == "type" || name == "timeout" || name == "show" || name == "exit") {
@@ -135,7 +135,7 @@ bool execute_line(std::vector<std::string> words, QueryDefaults& settings) {
     if (!business_command(name)) {
         if (net::parse_ip_address(name)) {
             words.insert(words.begin(), "reverse");
-        } else if (name != "interactive" && dns::parse_ascii_name(name, true)) {
+        } else if (name != "interactive" && dns::parse_name(name, true)) {
             words.insert(words.begin(), "query");
         } else {
             std::println(stderr, "参数错误: 未知命令或无效域名、IP，输入 help 查看用法。");

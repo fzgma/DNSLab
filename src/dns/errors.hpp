@@ -12,12 +12,13 @@ enum class NameInputErrorCode {
     InvalidCharacter,
     HyphenAtBoundary,
     NumericOnlyName,
+    InvalidInternationalName,
 };
 
 struct NameInputError {
     NameInputErrorCode code;
     // 偏移按原始输入字节计数；长度错误定位违规标签起点。
-    // NumericOnlyName 针对整个输入，偏移固定为零。
+    // NumericOnlyName 和 InvalidInternationalName 针对整个输入，偏移固定为零。
     std::size_t offset;
 };
 

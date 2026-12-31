@@ -8,12 +8,12 @@
 | --- | --- |
 | `src/main.cpp` | 进程参数 UTF-8 转换、终端入口分派与异常兜底 |
 | `src/cli/` | 可重复调用的命令解析执行、交互会话及中文结果展示 |
-| `src/app/` | 事务准备、响应匹配、回退、比较和结果汇总 |
-| `src/dns/` | 纯内存名称处理与 DNS 报文编解码 |
+| `src/app/` | 事务准备、响应匹配、回退、比较、邮件体检和结果汇总 |
+| `src/dns/` | 纯内存名称处理、国际化域名转换与 DNS 报文编解码 |
 | `src/net/` | 端点、截止时间、套接字及加密收发 |
 | `src/report/` | 结果序列化、JSON 报告及原子文件保存 |
 
-应用层调用 DNS 与网络模块，展示层读取结果。DNS 协议核心由项目实现，普通传输使用自有非阻塞套接字，加密传输使用 libcurl。
+应用层调用 DNS 与网络模块，展示层读取结果。DNS 协议核心由项目实现，普通传输使用自有非阻塞套接字，加密传输使用 libcurl，国际化域名转换使用 libidn2。
 
 ## 命令与交互会话
 
@@ -23,7 +23,7 @@
 
 ## 查询流程
 
-CLI 的 `-s` 统一交给 `net::parse_server_endpoint`：完整 IP 端点走普通 DNS，域名/HTTPS 地址复用 DoH 规范化，不按端口探测协议。`--dot` 保持独立。`QueryTarget` / `query_target` 统一执行普通与加密查询，供 query、reverse、混合 compare 和 diagnose 共用。单服务器命令未显式指定目标时先采用会话设置，否则从 Windows `GetAdaptersAddresses` 或 Linux `/etc/resolv.conf` 读取 DNS 地址。`reverse` 将 IPv4 字节或 IPv6 半字节倒序，构造 PTR 问题后复用单次查询流程。`compare_targets` 完整预检、去重后再查询全部目标；原 `compare_servers` 仍保留普通端点接口。
+CLI 的 `-s` 统一交给 `net::parse_server_endpoint`：完整 IP 端点走普通 DNS，域名/HTTPS 地址复用 DoH 规范化，不按端口探测协议。`--dot` 保持独立。`QueryTarget` / `query_target` 统一执行普通与加密查询，供 query、reverse、mail、混合 compare 和 diagnose 共用。单服务器命令未显式指定目标时先采用会话设置，否则从 Windows `GetAdaptersAddresses` 或 Linux `/etc/resolv.conf` 读取 DNS 地址。`reverse` 将 IPv4 字节或 IPv6 半字节倒序，构造 PTR 问题后复用单次查询流程。`compare_targets` 完整预检、去重后再查询全部目标；原 `compare_servers` 仍保留普通端点接口。
 
 1. 命令行预检名称、目标、选项、预算及 CA 文件，应用层复核公开接口参数。
 2. 创建绝对截止时间，编码问题并准备事务 ID。普通查询及 DoT 默认生成 ID，DoH 默认使用零，也可由调用方指定。
@@ -39,6 +39,8 @@ CLI 的 `-s` 统一交给 `net::parse_server_endpoint`：完整 IP 端点走普�
 
 - `DnsName` 保存原始字节标签，空列表表示根名。单标签最长 63 字节，展开编码含根终止字节最长 255 字节。
 - 输入字符限制见功能说明。报文标签保留任意原始字节，比较仅折叠 ASCII 大小写，显示补尾点并将特殊字节转义为反斜线加三位十进制数字。
+- `dns::parse_name` 是命令行名称的统一入口。纯 ASCII 输入直接交给原解析器，错误类别和偏移不变；含非 ASCII 字节的输入先由 libidn2 按 IDNA 2008 非过渡规则转换（输入做 NFC 规范化），再走同一解析器，任一步失败统一报告 `InvalidInternationalName`，偏移为 0。`DnsName` 和报文只保存 ASCII 形式。
+- libidn2 的解码不校验码点。`format_display_name` 仅在名称含 `xn--` 标签，且解码结果能转换回同一名称时附加 Unicode 形式。
 - 压缩指针相对完整报文起点，仅接受向后引用。迭代解码并记录已访问位置，检查循环、越界、保留编码和展开长度。原位置消耗 `consumed` 与展开长度独立计算。
 - Header 为 12 字节，完整消息上限 65535 字节。按问题、回答、权威、附加区顺序解析，逐字段检查长度，拒绝计数不符及尾随字节，分配不依赖未验证的计数。
 - IN A/AAAA 的 RDATA 必须为 4/16 字节。CNAME/NS/PTR 从完整报文解码名称，实际消耗必须等于 RDLENGTH。SOA 解码两个名称和五个 32 位字段，原路径严格限制在 RDATA 内；NS/SOA 同时保存原始 RDATA 以兼容旧报告。IN MX 解码优先级和压缩交换机名称；IN TXT 解码一个或多个长度前缀字符串，保留空分段与任意字节，拒绝越过 RDLENGTH。MX/TXT 同时保存原始 RDATA 供既有报告序列化。其他数据保留原始类型、class 和不透明字节。
@@ -88,9 +90,17 @@ Windows Schannel 的同步证书检索可能晚于查询预算返回，返回后
 
 `TraceResult` 保存全部事务、当前区域、候选 NS/端点、地址来源、父/地址证据索引、分支决定和事件，失败分支不会在回退后丢失。CLI 和报告使用同一结果模型；追踪 Schema 独立于现有查询和诊断 Schema。
 
+## 邮件体检
+
+`src/app/mail_policy.*` 是纯函数规则层，识别并分析 SPF、DMARC、DKIM、MTA-STS 和 TLS-RPT 的记录文本，输出带级别和稳定标识的发现，不发起查询。来自 DNS 的文本先转义为可打印 ASCII，再进入终端和 JSON。
+
+`src/app/mail.*` 是编排层。`check_mail` 通过注入的解析函数按 MX、SPF、DMARC、DKIM、MTA-STS、TLS-RPT 的顺序发出查询，每次查询连同用途保存在 `MailResult::lookups`，发现以索引引用这些证据。查询上限为 64 次，连续 3 次失败后其余查询标记为跳过；域名不存在或首个 MX 查询失败时不再检查其他分区。SPF 展开按当前引用路径检测循环，每个目标只查询和分析一次，重复引用重复累计查询次数，累计次数或深度超过 10 即停止展开。UDP 响应中没有 SPF 时，普通 DNS 的 `auto` 模式用 TCP 复查一次，复查不可用或失败只报告未能确认。
+
+`src/cli/mail.*` 把解析函数绑定到 `query_target`，TCP 复查时复制目标并改用 TCP，同时负责中文输出、长记录截断和退出码。`report::make_mail_document` 复用查询结果序列化，增加用途、分区、发现和小结。规则层用纯内存用例测试，编排层用内存区域数据测试，命令行用例使用回环服务器。
+
 ## 文件保存
 
-query、reverse 及仅普通 DNS 的 compare 使用报告版本一。PTR 与 CNAME 共用 `name` 记录表示，reverse 的问题类型固定为 12；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。独立 diagnose/trace 继续使用各自的版本一 Schema；联动报告使用 diagnosis-v2，通过 `$id` 引用两份版本一契约。MX/TXT 在终端结构化显示，所有既有报告均保留它们的原始 RDATA，Schema 只扩展用户查询类型枚举，报告版本和记录表示不变。
+query、reverse 及仅普通 DNS 的 compare 使用报告版本一。PTR 与 CNAME 共用 `name` 记录表示，reverse 的问题类型固定为 12；包含 DoH 的 compare 使用独立 report-v2 Schema，保存 `mixed`、普通目标请求模式、CA 设置和全部实际结果。独立 diagnose/trace 继续使用各自的版本一 Schema；联动报告使用 diagnosis-v2，通过 `$id` 引用两份版本一契约。邮件体检使用自包含的 mail-v1 Schema，`results` 按发出顺序保存全部查询，`mail` 字段保存用途、分区、发现和小结。MX/TXT 在终端结构化显示，所有既有报告均保留它们的原始 RDATA，Schema 只扩展用户查询类型枚举，报告版本和记录表示不变。
 
 命令入口记录查询条件和 UTC 开始时间，报告模块复用查询结果及尝试模型生成 JSON，覆盖普通、加密及比较结果。nlohmann_json 负责序列化和转义。[Schema](../schemas/) 随本地构建产物提供，GitHub Release 的两个主程序附件不包含 Schema。
 

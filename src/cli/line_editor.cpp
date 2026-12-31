@@ -82,10 +82,11 @@ std::vector<std::string> paths(std::string_view prefix) {
 /// 按当前命令选择可补全选项，避免推荐其他子命令专有参数。
 std::vector<std::string> options(std::string_view command) {
     std::vector<std::string> result{"--help", "--timeout-ms", "--output", "--force"};
-    if (command != "reverse") { result.push_back("--type"); }
-    if (command == "query" || command == "reverse" || command == "compare") {
+    if (command != "reverse" && command != "mail") { result.push_back("--type"); }
+    if (command == "query" || command == "reverse" || command == "compare" || command == "mail") {
         result.insert(result.end(), {"--server", "--transport", "--ca-file"});
         if (command != "compare") { result.push_back("--dot"); }
+        if (command == "mail") { result.insert(result.end(), {"--selector", "--no-guess"}); }
     } else if (command == "diagnose" || command == "trace") {
         if (command == "diagnose") { result.insert(result.end(), {"--profile", "--trace"}); }
         result.insert(result.end(), {"--root", "--total-timeout-ms", "--max-queries", "--max-depth", "--authority-port", "--verbose"});
@@ -177,14 +178,14 @@ std::vector<std::string> LineEditor::complete() {
     std::vector<std::string> choices;
     bool file = previous == "--profile" || previous == "--ca-file" || previous == "--output" || previous == "-o";
     if (words.size() == 1 || (words.size() == 2 && words[0].text == "help")) {
-        choices = {"server", "type", "timeout", "show", "help", "exit", "query", "reverse", "compare", "diagnose", "trace"};
+        choices = {"server", "type", "timeout", "show", "help", "exit", "query", "reverse", "compare", "diagnose", "trace", "mail"};
     } else if (words.size() == 2 && previous == "server") { choices = {"system"}; }
     else if (previous == "type" || previous == "-t" || previous == "--type") { for (const auto& type : dns::supported_query_types) { choices.emplace_back(type.name); } }
     else if (previous == "-T" || previous == "--transport") { choices = {"auto", "udp", "tcp"}; }
     else if (file) { choices = paths(prefix); }
     else if (prefix.starts_with('-')) { const auto command = words[0].text;
         if (command == "reverse" || net::parse_ip_address(command)) { choices = options("reverse"); }
-        else { choices = options(command == "compare" || command == "diagnose" || command == "trace" ? command : "query"); }
+        else { choices = options(command == "compare" || command == "diagnose" || command == "trace" || command == "mail" ? command : "query"); }
     }
     std::erase_if(choices, [&](const auto& value) { return !value.starts_with(prefix); });
     std::ranges::sort(choices);

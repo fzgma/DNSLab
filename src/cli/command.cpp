@@ -7,7 +7,9 @@
 #include "app/query.hpp"
 #include "cli/output.hpp"
 #include "cli/diagnose.hpp"
+#include "cli/mail.hpp"
 #include "cli/trace.hpp"
+#include "dns/idn.hpp"
 #include "dns/name_codec.hpp"
 #include "dns/query_type.hpp"
 #include "net/deadline.hpp"
@@ -236,6 +238,17 @@ int run(std::span<const std::string> arguments, const dnslab::cli::QueryDefaults
   dnslab reverse 192.0.2.1
   dnslab reverse 2001:db8::1 -s 127.0.0.1:5353
 自动转换为 in-addr.arpa 或 ip6.arpa 问题，固定查询 PTR。)");
+    auto* mail = command.add_subcommand("mail", "检查域名的邮件 DNS 配置：MX、SPF、DMARC、DKIM、MTA-STS、TLS-RPT");
+    mail->footer(R"(示例:
+  dnslab mail example.com
+  dnslab mail example.com --selector google --selector s1
+  dnslab mail example.com -s 223.5.5.5 -o mail.json
+只检查 DNS 记录，不连接 SMTP，不抓取 MTA-STS 策略文件，不查找组织域。
+DKIM 选择器无法枚举：默认尝试 default、google、selector1、selector2、k1、s1、s2、dkim、mail，
+未找到不代表未配置；--no-guess 只检查 --selector 指定的选择器。
+存在错误级发现时退出码为 1。)");
+    std::vector<std::string> selector_inputs;
+    bool no_guess = false;
     query->footer(R"(示例:
   dnslab query example.com
   dnslab query example.com -s 223.5.5.5
@@ -254,11 +267,18 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     std::string output_path;
     bool overwrite = false;
 
-    for (auto* owner : {query, reverse}) {
+    for (auto* owner : {query, reverse, mail}) {
         owner->group("命令");
         owner->set_help_flag("-h,--help", "显示帮助并退出");
         if (owner == reverse) {
             single_value(owner->add_option("地址", name, "不含端口的 IPv4 或 IPv6 地址"))->type_name("IP")->required();
+        } else if (owner == mail) {
+            single_value(owner->add_option("域名", name, "待检查的邮件域名，即邮箱地址 @ 之后的部分"))->type_name("域名")->required();
+            owner->add_option("--selector", selector_inputs, "要检查的 DKIM 选择器，可重复指定")
+                ->expected(1)->allow_extra_args(false)->multi_option_policy(CLI::MultiOptionPolicy::TakeAll)
+                ->type_name("选择器");
+            owner->add_flag("--no-guess", no_guess, "不尝试常见 DKIM 选择器")
+                ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
         } else {
             single_value(owner->add_option("名称", name, "DNS 域名；根名称使用 '.'；PTR 也可输入 IP"))->type_name("域名")->required();
             single_value(owner->add_option("-t,--type", type_text, "记录类型，不区分大小写"))
@@ -395,7 +415,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
                                            error.get_exit_code()));
     }
     if (interactive->parsed()) { return cli::run_interactive(); }
-    auto* single = reverse->parsed() ? reverse : query;
+    auto* single = reverse->parsed() ? reverse : mail->parsed() ? mail : query;
     if (!single->parsed() && !compare->parsed() && !diagnose->parsed() && !trace->parsed()) {
         std::print("{}", command.help());
         return 0;
@@ -411,7 +431,7 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     }
 
     if (single->count("--ca-file") && ca_file.empty()) { return argument_error("--ca-file 必须指定可读的 PEM 文件。"); }
-    type_text = reverse->parsed() ? "PTR" : ascii_upper(std::move(type_text));
+    type_text = reverse->parsed() ? "PTR" : mail->parsed() ? "MX" : ascii_upper(std::move(type_text));
     const auto query_type = dns::parse_query_type(type_text);
     if (!query_type) { return argument_error("--type 只能为 A、AAAA、MX、TXT 或 PTR。"); }
     if (*query_type == 12) {
@@ -435,10 +455,25 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
     if (!budget) {
         return argument_error("--timeout-ms 只能包含十进制数字，取值范围为 100–30000。");
     }
-    auto parsed_name = dns::parse_ascii_name(name, *query_type == 16);
+    auto parsed_name = dns::parse_name(name, *query_type == 16);
     if (!parsed_name) {
+        if (parsed_name.error().code == dns::NameInputErrorCode::InvalidInternationalName) {
+            return argument_error("国际化域名无效，无法转换为 ASCII 形式。");
+        }
         return argument_error(std::format("DNS 查询名称无效，字节偏移为 {}。",
                                            parsed_name.error().offset));
+    }
+    app::MailRequest mail_request{*parsed_name, {}, !no_guess};
+    if (mail->parsed()) {
+        if (parsed_name->labels.empty()) { return argument_error("mail 需要具体域名，不能使用根名称。"); }
+        if (selector_inputs.size() > 16) { return argument_error("--selector 最多可指定 16 个。"); }
+        for (std::size_t index = 0; index < selector_inputs.size(); ++index) {
+            auto selector = dns::parse_ascii_name(selector_inputs[index], true);
+            if (!selector || selector->labels.empty()) {
+                return argument_error(std::format("第 {} 个 --selector 不是有效的 DKIM 选择器。", index + 1));
+            }
+            mail_request.selectors.push_back(std::move(*selector));
+        }
     }
     const dns::DnsQuestion question{
         std::move(*parsed_name), *query_type, 1};
@@ -491,6 +526,10 @@ IP 使用 DoH 须显式写 https://；端口不改变协议；IPv6 带端口使�
         target.endpoint = *server;
     }
     report_context.transport = app::target_transport(target);
+    if (mail->parsed()) {
+        mail_request.tcp_confirmation = !encrypted && mode == app::TransportMode::Auto;
+        return cli::run_mail(std::move(report_context), target, mail_request, output_path, overwrite);
+    }
     report_context.started_at = std::chrono::system_clock::now();
     const auto result = app::query_target(question, target, *budget);
     return finish_query(result, app::target_address(target), report_context, output_path, overwrite);
